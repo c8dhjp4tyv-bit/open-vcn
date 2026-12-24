@@ -99,6 +99,10 @@ void encoder_begin(u32 codec, u32 clocks, u32 kind)
 
 static void finish(void)
 {
+    /* HEVC decoding uses the same unit.  It cannot reset the encoder's part, which has
+     * no clock then, and would hang at its first block. */
+    (void)memory_idle();
+    soft_reset(0x20000u);
     wr(0x218u, 0);
     wr(0x2c0u, 0);
     wr(R_CGC_CTRL, 0x18cu);
