@@ -61,6 +61,8 @@ static u32 map(u32 win, u32 vmid, u32 lo, u32 hi)
         if (rd(bar) == (lo & ~255u) && rd(bar + 1u) == hi)
             break;
     }
+    if (n == TIMEOUT)
+        engine_stuck();                 /* rather than write to the old address */
     return cpu + (lo & 252u);           /* an unaligned access would stop the processor */
 }
 
@@ -94,6 +96,7 @@ static void soc_wait(u32 reg, u32 mask, u32 value)
         if ((MEM32(SOC_DATA) & mask) == (value & mask))
             return;
     }
+    engine_stuck();                     /* the page tables may be old */
 }
 
 /* Fence addresses belong to VMID 0.  The value must be in memory before the
@@ -108,6 +111,8 @@ static void write_fence(u32 lo, u32 hi, u32 value)
         if (rd(R_NC1_BAR_LOW) == (lo & ~255u) && rd(R_NC1_BAR_HIGH) == hi)
             break;
     }
+    if (n == TIMEOUT)
+        engine_stuck();
     MEM32(FENCE_WINDOW + (lo & 252u)) = value;
     memw();
     wait_set(R_LMI_STATUS, 0x20u);

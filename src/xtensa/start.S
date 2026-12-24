@@ -39,11 +39,15 @@ _start:
     dsync
     isync
 
-    /* Now drop it.  An index stands for all lines that share it. */
+    movi    a3, 0                       /* now drop it */
+    movi    a2, 384
+1:  iii     a3, 0
+    addi    a3, a3, 64
+    addi    a2, a2, -1
+    bnez    a2, 1b
     movi    a3, 0
-    movi    a2, 128
+    movi    a2, 256
 1:  dii     a3, 0
-    iii     a3, 0
     addi    a3, a3, 64
     addi    a2, a2, -1
     bnez    a2, 1b
