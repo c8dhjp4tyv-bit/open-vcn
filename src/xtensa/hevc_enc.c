@@ -19,7 +19,7 @@ struct shape {
     u32 seen_w, seen_h;                 /* without the padding */
     u32 qp;                             /* without the QP map */
     u32 ten, rgb;                       /* 10 bit output, RGB input */
-    u32 thorough;                       /* the quality preset: search longer */
+    u32 thorough;                       /* search longer */
     u32 amp, steps;                     /* asymmetric halves; which parts of a pixel motion may have */
     u32 v22;                            /* see encoder_is_22() */
     u32 activity;                       /* busy blocks get a higher QP */
@@ -144,16 +144,15 @@ static void motion_search(const struct shape *s)
         { 0x69d, 5 }, { 0x69e, 0 }, { 0x694, 0x10 }, { 0x693, 0x805 },
     };
 
-    u32 sizes = s->thorough ? 0xfef8f8f8u : 0xfff0f0ffu;            /* of blocks to try (?) */
+    u32 sizes = 0xfff0f0ffu;            /* of blocks to try (?) */
 
     wr(0x688u, 0x98000000u | (s->h >> 2 << 16) | s->w);
     wr(0x696u, s->ten ? 0x2251cu : 0x51cu);
-    wr(0x68bu, s->thorough ? 0x4041010u : 0x4042020u);
-    wr(0x68au, 0x4040808u);
-    wr(0x689u, s->thorough ? 0x10100808u : 0x4040808u);
-    wr(0x695u, (s->thorough ? 0xe6801u : 0x40e6800u) | (s->amp ? 0x800000u : 0u));
-    if (s->thorough)
-        wr(0x68cu, 0x100000u);
+    wr(0x68bu, 0x4042020u);
+    wr(0x68au, s->thorough ? 0x4042424u : 0x4041010u);
+    wr(0x689u, s->thorough ? 0x10102424u : 0x4041010u);
+    wr(0x695u, 0xe6801u | (s->amp ? 0x800000u : 0u));
+    wr(0x68cu, 0x100000u);
     SET(speed);
     wr(0x692u, sizes);
     wr(0x4c8u, (s->h >> 3 << 16) | s->w);
@@ -435,7 +434,8 @@ static void prepare_search(const struct shape *s, u32 n)
     wr(0x683u, ((n % 6u) * 0x20800000u) | skip_limit(qp));
     wr(0x682u, ((next % s->cols) << 24) | 0x80000u | search_range(s, n) | (starts_slice(s, n) ? 0x200000u : 0u) |
                (next >= s->cols ? 0x800000u : 0u) | (ends_slice(s, n) ? 0x400000u : 0u));
-    wr(0x681u, (intra_bits(s, n) ? 0x40000000u : 0u) | ((n & 1u) << 25) | (qp << 18) | weight_of(qp, s->p) | around(s, n));
+    /* Half the weight: at full weight more edges go wrong. */
+    wr(0x681u, (intra_bits(s, n) ? 0x40000000u : 0u) | ((n & 1u) << 25) | (qp << 18) | ((weight_of(qp, s->p) >> 1) & ~15u) | around(s, n));
 }
 
 static void start_search(const struct shape *s, u32 n)
@@ -674,7 +674,8 @@ int hevc_encode(volatile struct encoder *e, u32 qp, struct encoder_result *r)
     s.qp = qp;
     s.ten = e->output[3];
     s.amp = e->misc[1] == 0u;
-    s.thorough = e->preset >= 2u;
+    /* A 4K picture takes 25 ms on the PS5 with it and 9 ms without. */
+    s.thorough = e->preset >= 2u || (e->preset == 1u && s.w * s.h <= 2560u * 1472u);
     s.steps = (e->misc[5] ? 0u : 0x100u) | (e->misc[6] ? 0u : 0x200u);
     s.v22 = (u32)encoder_is_22();
     s.per_slice = e->slices[0] == 0u && e->slices[1] ? e->slices[1] : s.blocks;

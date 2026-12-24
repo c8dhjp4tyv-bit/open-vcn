@@ -188,13 +188,16 @@ that is written and filtered. `encode_blocks()` moves all of them on by one bloc
 treats it like VCN 2.0. Its encoder is of the kind of VCN 2.2, which keeps more of the older
 picture: other line buffers, bit 19 of R=0x33f, bit 12 in the last word of the loads. With the
 settings of VCN 2.0 HEVC takes the colours of the older picture from the wrong places, and
-H.264 finds much worse motion. `encoder_is_22()` picks the right ones. When AMD's firmware is
-told that it runs on VCN 2.2, it writes the same HEVC as open-vcn, byte for byte.
+H.264 finds much worse motion. `encoder_is_22()` picks the right ones. The values of
+the motion search are our own.
 
-**One flaw is left**, also with AMD's firmware: in P pictures some blocks find the right motion
-but do not get the correction of their brightness. It shows at hard edges. A screen with
-scrolling text had 1233 bad 8x8 blocks in 60 pictures, H.264 had 4. The encoder's own copy
-of the picture has the same error, so the stream is valid. We do not know the setting yet.
+**One flaw is left**: in P pictures some blocks do not get the correction of their brightness,
+mostly where new detail enters a flat block. It does not depend on the QP. The encoder's own
+copy of the picture has the same error, so the stream is valid. The search settings make it
+better or worse. In 60 pictures of scrolling text AMD's values give 1233 bad 8x8 blocks, ours
+give 537, or 294 with the balance and quality presets. H.264 has 4. In six clips the longer search
+also needed 29 % fewer bits for the same quality. It takes up to four times as long, so 4K uses
+it only with the quality preset. Bit 24 of R=0x692 must stay set.
 
 ## More encoder input
 

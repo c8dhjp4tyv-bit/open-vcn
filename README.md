@@ -49,16 +49,16 @@ the same bitrate:
 
 | 640x480 test clip, 1 to 3 Mbit/s | H.264 | HEVC |
 | --- | --- | --- |
-| Panning over a photo | +5 to +8 dB | +3 to +5 dB |
-| Cut between two scenes | +6 dB | +5 dB |
+| Panning over a photo | +5 to +8 dB | +7 to +8 dB |
+| Cut between two scenes | +6 dB | +7 dB |
 | Fast zoom | +2 to +3 dB | +2 to +3 dB |
-| Still picture | about the same | +9 to +11 dB |
-| Noisy colour bars | up to +1 dB | -0.6 to +1.7 dB |
+| Still picture | about the same | +9 to +12 dB |
+| Noisy colour bars | up to +1 dB | -0.4 to +1.8 dB |
 
 HEVC from AMD's firmware also has wrong colours there. To compare it at all we let it
 code every picture on its own.
 
-**Known problem:** HEVC leaves marks at hard edges such as text. For screen recordings
+**Known problem:** HEVC leaves some marks at hard edges such as text. For screen recordings
 H.264 is the better choice for now.
 
 ![Firmware size: open-vcn 58 KB, AMD 404 KB](docs/media/size.svg)
