@@ -145,6 +145,11 @@ symbols and adapts the probabilities itself.
   take turns. Which one is next is kept in the session buffer, because the frames of
   several videos can be mixed.
 
+When the data of a picture is damaged, the engine stops in the middle, and what it has written
+by then is different each time. open-vcn then lets it decode another picture in its place, which
+shows the last one again, or grey. That needs only zeros as data and a segment with the features
+"use the last picture" and "nothing left over". See `replace_picture()`.
+
 ## Finishing a picture
 
 Wait for `CTX 0xa5 & 0x4cf0000 == 0x4cf0000`: only then is the picture in memory. Then
