@@ -75,6 +75,9 @@ this open-vcn notes in the session buffer which slots hold field pairs.
 - Before the registers change for the next slice, these must be 0: R=0x403 & 0x13ff,
   R=0x483 & 0x8001, R=0x503 & 2, R=0x543 and R=0x4c3 & 0xf.
 
+Applications can number their pictures higher than the store is large, FFmpeg up to 17. AMD's
+firmware gives them places of its own. See `find_places()`.
+
 ## HEVC
 
 <img src="media/blocks.webp" width="400" align="right" hspace="16" alt="A dark picture lights up in 64 by 64 pixel blocks, row by row">
@@ -168,6 +171,9 @@ the memory of the test helper.
 The driver sends a list of packets. `encode.c` reads them, `h264_enc.c` runs the engine.
 There is one step for each 16x16 block, and up to three blocks are under way at once.
 
+- HEVC decoding and the encoder share a unit (bit 17 of the soft reset, R=0x260). The encoder
+  has to reset it at the end. HEVC decoding cannot do it later, because the encoder's part has
+  no clock then, and it hangs at its first block.
 - The encoder has a core port of its own: `00 7s a6` selects it, and `t0 50 a6` waits for
   the oldest block. The first word is the number of bits so far, bit 0 of the second marks
   the last block of a slice. If the engine stops, this blocks the VCPU for good. We know

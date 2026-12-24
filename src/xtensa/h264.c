@@ -120,6 +120,60 @@ static volatile u32 list[2][33];           /* index into refs, bits 8 and 9: TOP
 static volatile u32 list_count[2];
 static volatile u32 list_len[2];
 
+/* The store has room for up to 17 pictures, but an application may number them higher
+ * (FFmpeg goes up to 17).  A number without a place of its own gets a free one.  The places are
+ * kept in the session buffer, a byte for each number. */
+#define PLACES      8u
+#define STORE_SLOTS 17u
+#define NUMBERS     32u
+
+static void find_places(u32 room)
+{
+    u32 place[NUMBERS], s, i, k, cur = job.avc[AVC_CUR_SLOT] & 0x7fu, taken = 0, live = 0;
+
+    if (!(job.session.lo | job.session.hi) || cur >= NUMBERS)
+        return;
+    s = map_data(job.session.lo, job.session.hi) + PLACES;
+    for (i = 0; i < NUMBERS; i++)
+        place[i] = (MEM32(s + (i & ~3u)) >> ((i & 3u) << 3)) & 255u;
+    for (i = 0; i < nrefs; i++) {
+        if (!refs[i].missing && refs[i].slot < NUMBERS)
+            live |= 1u << refs[i].slot;
+    }
+    for (i = 0; i < NUMBERS; i++) {         /* 0: none, else the place + 1 */
+        if (!(live >> i & 1u) || place[i] > room || (place[i] && (taken >> (place[i] - 1u) & 1u)))
+            place[i] = 0;
+        if (place[i])
+            taken |= 1u << (place[i] - 1u);
+    }
+    for (i = 0; i <= NUMBERS; i++) {        /* the current picture comes last */
+        u32 n = i < NUMBERS ? i : cur;
+
+        if (place[n] || (i < NUMBERS && !(live >> n & 1u)))
+            continue;
+        k = n;
+        if (k >= room || (taken >> k & 1u)) {
+            for (k = 0; k < STORE_SLOTS - 1u && (taken >> k & 1u); k++)
+                ;
+        }
+        place[n] = k + 1u;
+        taken |= 1u << k;
+    }
+    for (i = 0; i < NUMBERS; i += 4u)
+        MEM32(s + i) = place[i] | place[i + 1u] << 8 | place[i + 2u] << 16 | place[i + 3u] << 24;
+    flush_data();
+
+    job.avc[AVC_CUR_SLOT] = last_slot = place[cur] - 1u;
+    for (i = 0; i < nrefs || i == 0u; i++) {
+        k = refs[i].slot;
+        refs[i].slot = k < NUMBERS && place[k] ? place[k] - 1u : last_slot;
+    }
+    for (i = 0; i < nrefs; i++) {
+        if (refs[i].slot > last_slot)
+            last_slot = refs[i].slot;
+    }
+}
+
 static void load_refs(u32 max_fn)
 {
     u32 i, id;
@@ -754,7 +808,10 @@ int h264_decode(void)
     max_fn = 1u << (avc8(AVC_LOG2_FN) + 4u);
     load_refs(max_fn);
     frame = job.dpb_pitch * job.height * 3u / 2u;
-    if (last_slot > 16u || (last_slot + 1u) * frame > job.dpb_size)
+    for (index = 0; index < STORE_SLOTS && (index + 1u) * frame <= job.dpb_size; index++)
+        ;
+    find_places(index);
+    if (last_slot >= STORE_SLOTS || (last_slot + 1u) * frame > job.dpb_size)
         return 0;
     if (!(job.avc[AVC_SPS] & SPS_FRAMES_ONLY))
         load_field_slots();
