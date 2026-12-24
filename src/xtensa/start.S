@@ -21,7 +21,25 @@ _start:
     wsr.ps  a2
     rsync
 
-    /* Drop whatever the caches hold after power-up. */
+    /* After power-up the caches hold anything, and lines that look locked cannot be
+     * dropped.  They would write to random places later.  Unlock all of it first: 24 KB
+     * for instructions, 16 KB for data. */
+    movi    a3, 0
+    movi    a2, 384
+1:  .byte   0xd2, 0x73, 0x03            /* iiu a3, 0 */
+    addi    a3, a3, 64
+    addi    a2, a2, -1
+    bnez    a2, 1b
+    movi    a3, 0
+    movi    a2, 256
+1:  .byte   0x82, 0x73, 0x03            /* diu a3, 0 */
+    addi    a3, a3, 64
+    addi    a2, a2, -1
+    bnez    a2, 1b
+    dsync
+    isync
+
+    /* Now drop it.  An index stands for all lines that share it. */
     movi    a3, 0
     movi    a2, 128
 1:  dii     a3, 0

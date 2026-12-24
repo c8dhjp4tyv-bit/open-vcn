@@ -19,6 +19,9 @@ the same, but `scripts/build_fw.py` has to swap constant data, renumber the bits
 | `0x88000000` | memory shared with the driver |
 | `0xc9000000` | window for fences |
 
+The caches have 24 KB (instructions) and 16 KB (data) in lines of 64 bytes. After power-up they
+hold anything, also lines that look locked, and those cannot be dropped. Unlock everything first.
+
 R=0x1fc must stay 0. It holds the VMID of the firmware's own memory, survives a reset
 of the VCPU, and nobody else clears it.
 
