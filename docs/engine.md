@@ -176,9 +176,10 @@ There is one step for each 16x16 block, and up to three blocks are under way at 
 - R=0x5c3 has the busy bits: 0x180 for the fetches, 0x3d for the blocks, 0x38 for the
   writer. At full speed these waits matter. Through the emulator it works without them.
 - R=0x6c5 is the length of the stream in bits.
-- P pictures with more than one slice stop the engine of the PS5, at the third block of the
-  second slice. AMD's firmware also stopped at the first P picture with several slices. We
-  do not know why. On the PS5 open-vcn uses one slice there. I pictures work.
+- In P pictures the engine of the PS5 stops at the second block of the next slice, also with
+  AMD's firmware. The slice before has to be pushed out like the end of a picture, with three
+  writes to R=0x4a7, and the new header has to be there before the first block. See
+  `end_slice()`.
 
 ## Encoding HEVC
 
@@ -221,7 +222,7 @@ search takes up to four times as long, so 4K uses it only with the quality prese
 - For "VBAQ" the engine measures how busy each block is. In H.264 it changes the QP by
   itself; in HEVC the firmware adds R=0x198 >> 22 to the QP of the block.
 - HEVC slices can start at any block. Neighbours in other slices do not count, see
-  `around()`. The PS5 gets one slice in P pictures, as in H.264.
+  `around()`.
 - An application can send a quality for each block (packet 0x14). The slice header has the
   QP of the first block.
 - RGB passes through a unit at R=0x780 to R=0x7c2, see `enc_color.c`. It reads 8 pixels and
