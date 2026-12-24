@@ -262,11 +262,21 @@ static int acceptable(volatile struct encoder *e, u32 limit)
     return w >= 128u && h >= 16u && w <= 4096u && h <= 4096u && !((w | h) & 15u) && encoder_accepts(e, limit);
 }
 
+/* On the PS5 the engine stops at the second block of the next slice of a P picture,
+ * with AMD's firmware as well, unless the slice before is pushed out like the end of a
+ * picture. */
+static int end_slice(u32 blocks)
+{
+    return wait_idle(0x187u, 0x80000000u) & flush(0x5090000u | (blocks & 1u ? 0x40000000u : 0u)) &
+           flush(0x4020000u) & flush(0x4020000u) & wait_idle(R_BUSY, BUSY_PIPE);
+}
+
 int h264_encode(volatile struct encoder *e, u32 vmid, u32 qp, struct encoder_result *r)
 {
     u32 w = e->init[1], h = e->init[2], p_picture = e->picture[0] == PICTURE_P, mbw = w >> 4, mbh = h >> 4;
     u32 blocks = mbw * mbh, position, start, i, rgb = (u32)input_is_rgb(e), loaded, ahead, count, older, busy = rgb ? 0x1180u : BUSY_FETCH, first = 0, end = 0;
     u32 per_slice = e->slices[0] == 0u && e->slices[1] >= 4u ? e->slices[1] : blocks, limit = encoder_limit(e);
+    u32 apart = p_picture && rd(R_VERSION) == VERSION_PS5;
     int ok;
 
     (void)vmid;
@@ -274,10 +284,6 @@ int h264_encode(volatile struct encoder *e, u32 vmid, u32 qp, struct encoder_res
         return 0;
     /* a slice needs three blocks for its header; the last one gets what is left */
     if (blocks % per_slice && blocks % per_slice < 3u)
-        per_slice = blocks;
-    /* On the PS5 the engine stops at the second slice of a P picture, with AMD's
-     * firmware as well.  One slice is valid too. */
-    if (p_picture && rd(R_VERSION) == VERSION_PS5)
         per_slice = blocks;
     start_qp_map(e);
     encoder_begin(0x1bu, p_picture ? 0xfdf272e1u : 0xfdf372e5u, e->misc[1] ? 0x80u : 0u);
@@ -318,6 +324,14 @@ int h264_encode(volatile struct encoder *e, u32 vmid, u32 qp, struct encoder_res
     start = p_picture ? 0x7f10000u : 0xbc10000u;
     for (i = 0; ok && i < blocks; i++) {
         if (i == end) {
+            if (i && apart) {
+                (void)rd(0x180u);
+                ok &= end_slice(end - first);
+                if (!ok)
+                    break;
+                fill_byte();
+                ok &= write_header(e, header_gap, i, (int)block_qp(qp, i, 0) - 26);
+            }
             first = end;
             end = blocks - first > per_slice ? first + per_slice : blocks;
             if (!start_slice(mbw, block_qp(qp, first, 0), end - first)) {
@@ -336,7 +350,7 @@ int h264_encode(volatile struct encoder *e, u32 vmid, u32 qp, struct encoder_res
         wr(0x188u, 0x3du | (count ? 0x80u : 0u) | (count && rgb ? 0x1000u : 0u) | (older ? 0x100u : 0u));
         if (count || older)
             wr(0x189u, fetch(i, mbw, count, older));
-        if (i == first + 2u) {          /* now the slice before is written */
+        if (i == first + 2u && !(first && apart)) {     /* now the slice before is written */
             if (first)
                 fill_byte();
             ok &= write_header(e, header_gap, first, (int)block_qp(qp, first, 0) - 26);
