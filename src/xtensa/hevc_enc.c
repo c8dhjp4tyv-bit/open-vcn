@@ -729,8 +729,6 @@ int hevc_encode(volatile struct encoder *e, u32 qp, struct encoder_result *r)
     s.steps = (e->misc[5] ? 0u : 0x100u) | (e->misc[6] ? 0u : 0x200u);
     s.v22 = (u32)encoder_is_22();
     s.per_slice = e->slices[0] == 0u && e->slices[1] ? e->slices[1] : s.blocks;
-    if (s.p && rd(R_VERSION) == VERSION_PS5)            /* as in the H.264 encoder */
-        s.per_slice = s.blocks;
     s.rgb = (u32)input_is_rgb(e);
     s.activity = e->quality[0] && e->misc[7];           /* the stream must allow a QP for each block */
     /* The PS5 stops at pictures two blocks wide. */
