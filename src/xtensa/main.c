@@ -45,6 +45,9 @@ void ctx_wr(u32 index, u32 value)
     wr(R_CTX_DATA, value);
 }
 
+/* Addresses have 48 bits.  The rest comes from an application and may not stick. */
+static int same_high(u32 a, u32 b) { return ((a ^ b) & 0xffffu) == 0u; }
+
 /* Show GPU memory in a cache window.  At least 16 KB - 256 bytes of it are
  * usable from the returned address on. */
 static u32 map(u32 win, u32 vmid, u32 lo, u32 hi)
@@ -58,7 +61,7 @@ static u32 map(u32 win, u32 vmid, u32 lo, u32 hi)
     wr(bar, lo & ~255u);
     wr(bar + 1u, hi);
     for (n = 0; n < TIMEOUT; n++) {
-        if (rd(bar) == (lo & ~255u) && rd(bar + 1u) == hi)
+        if (rd(bar) == (lo & ~255u) && same_high(rd(bar + 1u), hi))
             break;
     }
     if (n == TIMEOUT)
@@ -108,14 +111,15 @@ static void write_fence(u32 lo, u32 hi, u32 value)
     wr(R_NC1_BAR_LOW, lo & ~255u);
     wr(R_NC1_BAR_HIGH, hi);
     for (n = 0; n < TIMEOUT; n++) {
-        if (rd(R_NC1_BAR_LOW) == (lo & ~255u) && rd(R_NC1_BAR_HIGH) == hi)
+        if (rd(R_NC1_BAR_LOW) == (lo & ~255u) && same_high(rd(R_NC1_BAR_HIGH), hi))
             break;
     }
     if (n == TIMEOUT)
         engine_stuck();
     MEM32(FENCE_WINDOW + (lo & 252u)) = value;
     memw();
-    wait_set(R_LMI_STATUS, 0x20u);
+    if (!wait_set(R_LMI_STATUS, 0x20u))
+        engine_stuck();                 /* no interrupt before the value is in memory */
     soc_write(SOC_FLUSH, 1u);
 }
 
