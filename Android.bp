@@ -1,0 +1,60 @@
+//
+// SPDX-FileCopyrightText: The LineageOS Project
+// SPDX-License-Identifier: GPL-2.0-only
+//
+
+package {
+    default_applicable_licenses: ["external_open-vcn_license"],
+}
+
+license {
+    name: "external_open-vcn_license",
+    visibility: [":__subpackages__"],
+    license_kinds: ["SPDX-license-identifier-GPL-2.0-only"],
+    license_text: ["LICENSE"],
+}
+
+python_binary_host {
+    name: "open_vcn_build_fw",
+    main: "scripts/build_fw.py",
+    srcs: ["scripts/build_fw.py"],
+}
+
+cc_binary_host {
+    name: "open_vcn_vcntool",
+    srcs: [
+        "src/vcnfw.c",
+        "src/vcntool.c",
+    ],
+    cflags: [
+        "-Wall",
+        "-Werror",
+        "-Wextra",
+    ],
+}
+
+// The firmware file. Devices install it under the name their kernel asks for.
+genrule {
+    name: "open_vcn_firmware",
+    srcs: [
+        "src/xtensa/*.c",
+        "src/xtensa/*.h",
+        "src/xtensa/link.ld",
+        "src/xtensa/start.S",
+    ],
+    tools: [
+        "open_vcn_build_fw",
+        "open_vcn_vcntool",
+    ],
+    tool_files: [
+        ":xtensa-linux-gnu-gcc",
+        ":xtensa-linux-gnu-toolchain",
+    ],
+    out: ["open_vcn.bin"],
+    cmd: "FW_SRC=$$(dirname $(location src/xtensa/link.ld)) " +
+        "FW_BUILD=$(genDir)/build " +
+        "FW_OUT=$(out) " +
+        "VCNTOOL=$(location open_vcn_vcntool) " +
+        "XTENSA_BIN=$$(dirname $(location :xtensa-linux-gnu-gcc)) " +
+        "$(location open_vcn_build_fw) > /dev/null",
+}
