@@ -52,6 +52,12 @@ void color_buffers(volatile struct encoder *e, u32 line)
         buffer(index + i, 0x5010000u + (hevc ? line : 0x138u) + i * step);
         buffer(index + 8u + i, size);
     }
+    /* The PS5 has no unit 0x42 for the third colour, see encoder_input().
+     * This is behind everything that the motion search uses. */
+    if (!hevc && rd(R_VERSION) == VERSION_PS5) {
+        buffer(0x12u, 0x5012000u);
+        buffer(0x1au, size);
+    }
 }
 
 void color_begin(volatile struct encoder *e)

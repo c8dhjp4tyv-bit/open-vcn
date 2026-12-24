@@ -186,9 +186,11 @@ void encoder_input(volatile struct encoder *e, u32 convert)
             wr(0x796u, 0x333220u);
             wr(0x794u, 0x2c2b2au);
         } else {
+            u32 units = rd(R_VERSION) == VERSION_PS5 ? 0x2a4140u : 0x424140u;       /* one per colour */
+
             wr(0x3bcu, 0x11u);
-            table(0x22, 0x424140u);
-            wr(0x794u, 0x424140u);
+            table(0x22, units);
+            wr(0x794u, units);
             wr(0x796u, 0x232230u);
         }
         return;
