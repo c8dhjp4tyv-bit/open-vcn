@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 150" font-family="system-ui,-apple-system,'Segoe UI',Cantarell,sans-serif" role="img" aria-label="Firmware size: open-vcn 58 KB, AMD 404 KB">
+  <defs><linearGradient id="g"><stop offset="0" stop-color="#ffb35c"/><stop offset="1" stop-color="#ff4882"/></linearGradient></defs>
+  <rect width="960" height="150" rx="16" fill="#160e30"/>
+  <g font-size="18" font-weight="700" fill="#fff"><text x="30" y="59">open-vcn</text><text x="30" y="109">AMD</text></g>
+  <rect x="150" y="40" width="96" height="28" rx="6" fill="url(#g)"/><rect x="150" y="90" width="680" height="28" rx="6" fill="#5b3f94"/>
+  <g font-size="17" fill="#cbb6e8"><text x="257" y="60">58 KB</text><text x="844" y="110">404 KB</text></g>
+</svg>

@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-only
+name: build
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  firmware:
+    runs-on: ubuntu-latest
+    container: fedora:latest
+    steps:
+      - run: dnf -y install git make python3 gcc glibc-static binutils-xtensa-linux-gnu gcc-xtensa-linux-gnu
+      - uses: actions/checkout@v4
+      - run: make
+      - run: make fw
+      - run: make emu-test

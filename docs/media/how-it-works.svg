@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 300" font-family="system-ui,-apple-system,'Segoe UI',Cantarell,sans-serif" role="img" aria-label="A video goes from the app through the Linux driver to the VCN chip. open-vcn runs on the small processor inside the chip and controls the decoding hardware.">
+  <defs>
+    <linearGradient id="s" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffb35c"/><stop offset="1" stop-color="#ff4882"/></linearGradient>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#cbb6e8"/></marker>
+  </defs>
+  <rect width="960" height="300" rx="16" fill="#160e30"/>
+  <g fill="#2a1a52" stroke="#5b3f94" stroke-width="1.5">
+    <rect x="30" y="105" width="140" height="90" rx="12"/>
+    <rect x="220" y="105" width="150" height="90" rx="12"/>
+    <rect x="420" y="50" width="350" height="200" rx="16" fill="#1f1340" stroke="#ff6a8e" stroke-dasharray="6 5"/>
+    <rect x="620" y="105" width="130" height="90" rx="12"/>
+    <rect x="820" y="105" width="110" height="90" rx="12"/>
+  </g>
+  <rect x="440" y="105" width="130" height="90" rx="12" fill="url(#s)"/>
+  <g stroke="#cbb6e8" stroke-width="2.5" marker-end="url(#a)">
+    <path d="M172 150H216"/><path d="M372 150H436"/><path d="M572 150H616"/><path d="M752 150H816"/>
+  </g>
+  <g fill="#fff" font-size="19" font-weight="700" text-anchor="middle">
+    <text x="100" y="146">Video app</text><text x="295" y="146">Linux driver</text>
+    <text x="505" y="146" fill="#2a0a2e">open-vcn</text><text x="685" y="146">Decoder</text><text x="875" y="146">Picture</text>
+  </g>
+  <g fill="#cbb6e8" font-size="14" text-anchor="middle">
+    <text x="100" y="170">H.264, HEVC</text><text x="295" y="170">Mesa, amdgpu</text>
+    <text x="505" y="170" fill="#4a1136">the firmware</text><text x="685" y="170">fixed hardware</text><text x="875" y="170">in memory</text>
+    <text x="595" y="82" font-size="16" fill="#ff9db4">VCN, the video engine on the GPU</text>
+  </g>
+</svg>

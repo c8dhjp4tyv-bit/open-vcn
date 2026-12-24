@@ -1,0 +1,330 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Engine setup shared by the codecs.  "?" marks values seen on the hardware
+ * whose meaning is unknown. */
+#include "engine.h"
+
+void clocks_ready(void)
+{
+    wr(R_CGC_CTRL, 0);
+    (void)wait_set(R_CGC_STATUS, 0x80000000u);
+    wr(R_CGC_CTRL, 1);
+}
+
+/* Each request bit is answered by one or more status bits further up. */
+void soft_reset(u32 units)
+{
+    static const u32 answers[][2] = {
+        { 0x2, 0x40000 }, { 0x100, 0x400000 }, { 0x800, 0x1800000 }, { 0x1000, 0x2000000 },
+        { 0x8000, 0x4000000 }, { 0x20000, 0xb0000000 },
+    };
+    u32 n, done = 0;
+
+    for (n = 0; n < sizeof(answers) / sizeof(answers[0]); n++)
+        done |= units & answers[n][0] ? answers[n][1] : 0u;
+    wr(R_SOFT_RESET, units);
+    for (n = 0; n < 1000u && (rd(R_SOFT_RESET) & done) != done; n++)
+        ;
+    if (units & 0x8102u)                /* these use memory */
+        (void)memory_idle();
+    wr(R_SOFT_RESET, rd(R_SOFT_RESET) & ~(units | 0xffffu));
+    for (n = 0; n < 64u; n++)
+        (void)rd(R_SOFT_RESET);
+}
+
+void reset_units(void)
+{
+    wr(0x33au, 0x000fff3fu);
+    soft_reset(0x20100u);
+    wr(0x2ceu, 0x1515u);
+    wr(0x33au, 0);
+    /* parser, prediction, transform and deblocking units */
+    wr(0x424u, 0x21u);
+    wr(0x482u, 0x100000u);
+    wr(0x4c2u, 0x40000u);
+    wr(0x542u, 0x20000u);
+    wr(0x502u, 0x8040000u);
+}
+
+/* The memory clients check addresses against the range of their surface, in
+ * 256-byte blocks: register r is the first, r + 1 the last block, and "high"
+ * has bits 40..55 of both. */
+struct client { u32 r, high; };
+
+static void allow_range(const struct client *c, u32 count, u32 lo, u32 hi, u32 size)
+{
+    u32 first = (lo >> 8) | (hi << 24), last = first + (size >> 8) - 1u, high = (hi >> 8) & 0xffffu;
+
+    high |= (high + (last < first)) << 16;
+    for (; count; count--, c++) {
+        ctx_wr(c->r, first);
+        ctx_wr(c->r + 1u, last);
+        ctx_wr(c->high, high);
+    }
+}
+
+void setup_ranges(void)
+{
+    static const struct client target[] = { { 0x12c, 0x2a }, { 0x13a, 0x1f } };
+    static const struct client dpb[] = { { 0x12a, 0x28 }, { 0x14c, 0x30 }, { 0x132, 0x29 }, { 0x148, 0x2e },
+                                         { 0x152, 0x33 }, { 0x122, 0x24 }, { 0x14a, 0x2f }, { 0x12e, 0x1e } };
+    static const struct client motion[] = { { 0x13c, 0x20 } };
+
+    ctx_wr(0x11fu, 0x100378u);          /* ? */
+    allow_range(target, 2, job.target.lo, job.target.hi, job.target_size);
+    allow_range(dpb, 8, job.dpb.lo, job.dpb.hi, job.dpb_size);
+    /* Which clients are checked.  Vulkan gives no buffer for motion data when
+     * the session has only key pictures; a buffer that is too small ends here. */
+    if (job.ctx_size >> 8)
+        allow_range(motion, 1, job.ctx.lo, job.ctx.hi, job.ctx_size);
+    ctx_wr(0x15cu, job.ctx_size >> 8 ? 0x11837au : 0x11817au);
+    /* One VMID per client.  The two low digits of 0x99 are the VCPU's own
+     * uncached windows, which stay on VMID 0. */
+    ctx_wr(0x99u, job.vmid * 0x111100u);
+    ctx_wr(0x9au, job.vmid * 0x1111111u);
+    ctx_wr(0x162u, job.vmid * 0x111111u);
+}
+
+void setup_memory(u32 codec)
+{
+    u32 i;
+    static const u32 arbiter[] = { 0x020425eeu, 0x062291acu, 0x2303996au };
+
+    wr(0x21eu, 0x1000000u);             /* ? */
+    wr(0x2b4u, 0xf0000000u);            /* ? */
+    for (i = 0; i < 3u; i++) {
+        wr(0x33cu, i);
+        wr(0x33du, arbiter[i]);         /* ? */
+    }
+    wr(R_LMI_CTRL, 0x3d3340u);
+    wr(0x589u, 0);
+    wr(0x258u, 0x0ff80200u);            /* VCPU_CNTL as the driver left it */
+    wr(0x239u, 0x1c6144u);              /* MPC_SET_MUXA0 */
+    wr(0x23eu, 1);                      /* MPC_SET_ALU */
+    ctx_wr(0x70u, 8u);
+    ctx_wr(0x79u, 0x1000000u);          /* ? */
+    ctx_wr(0x70u, 0);
+    wr(0x21du, 0x20009u);
+    wr(0x207u, codec);
+    ctx_wr(0x98u, 0x800u);
+    wr(0x587u, 0);
+    wr(R_LMI_CTRL, 0x3d7340u);          /* drop cached translations */
+    wr(R_LMI_CTRL, 0x3d3340u);
+    wr(0x22au, 1);                      /* LMI_PERFMON_CTRL */
+}
+
+/* Base addresses: the high half is in the register before the low half. */
+void set_base(u32 r, u32 lo, u32 hi)
+{
+    wr(r, lo);
+    wr(r - 1u, hi);
+}
+
+void setup_bitstream(void)
+{
+    set_base(0x625u, job.bs.lo, job.bs.hi);
+    wr(0x21au, 0x8000000u);
+    wr(0x28au, 0);                      /* read position */
+    wr(0x28cu, job.bs_size);
+    wr(0x28eu, 0x400000ddu);            /* start codes */
+}
+
+/* Tiling of the target. */
+u32 layout(void)
+{
+    return (job.swizzle << 13) | (job.swizzle << 8) | ((0x05a0u >> ((job.swizzle & 3u) << 2)) & 15u);
+}
+
+/* A table behind an index and a data register. */
+void table(u32 index, u32 value)
+{
+    wr(0x39du, index);
+    wr(0x39eu, value);
+}
+
+void start_reader(void)
+{
+    wr(0x41au, 0xdfffffffu);
+    wr(0x41au, 0x9fffffffu);
+    wr(0x41au, 0x1fffffffu);
+    wr(0x405u, 0x8000016u);
+    wr(0x405u, 0x8000017u);
+}
+
+void clear_events(void)
+{
+    static const u32 units[] = { 0x401, 0x481, 0x4c1, 0x541, 0x501 };
+    u32 i;
+
+    for (i = 0; i < 5u; i++)
+        wr(units[i], 0xffffffffu);
+}
+
+void end_picture(void)
+{
+    clocks_ready();
+    (void)memory_idle();                /* a reset would drop pending writes */
+    soft_reset(2u);
+    clear_events();
+    /* Stop the reader too.  It would go on with an old address when VCN is
+     * powered up the next time, and that memory may be gone by then. */
+    reset_units();
+    soft_reset(0x9800u);
+    ctx_wr(0x15cu, 0);                  /* range checks off */
+    wr(R_JOB_DONE, 1);
+}
+
+int wait_clear(u32 r)
+{
+    u32 n;
+
+    for (n = 0; n < 200000u; n++) {
+        if (rd(r) == 0u)
+            return 1;
+    }
+    return 0;
+}
+
+/* All picture data has reached memory. */
+int memory_idle(void)
+{
+    u32 n;
+
+    wr(R_CTX_INDEX, 0xa5u);
+    for (n = 0; n < 200000u; n++) {
+        if ((rd(R_LMI_STATUS) & 1u) && (rd(R_CTX_DATA) & 0x4cf0000u) == 0x4cf0000u)
+            return 1;
+    }
+    return 0;
+}
+
+/* The units still work on the previous slice after its bits are parsed.
+ * Their registers must not change before they are idle. */
+int units_idle(void)
+{
+    u32 n;
+
+    for (n = 0; n < 200000u; n++) {
+        if (((rd(0x403u) & 0x13ffu) | (rd(0x483u) & 0x8001u) | (rd(0x503u) & 2u) |
+             rd(0x543u) | (rd(0x4c3u) & 0xfu)) == 0u)
+            return 1;
+    }
+    return 0;
+}
+
+void begin_common(u32 codec, u32 suvd_gate)
+{
+    wr(R_CGC_GATE, 0x13f186u);
+    wr(R_SUVD_CGC_GATE, suvd_gate);
+    wr(0x2e3u, 0xa0f80000u);
+    wr(0x350u, 0xfu);
+    reset_units();
+    soft_reset(0x8000u);
+    soft_reset(0x1800u);
+    soft_reset(0x100u);
+    ctx_wr(0x80u, 0);
+    soft_reset(2u);
+    wr(R_CGC_CTRL, 1);
+    wr(0x5a3u, 0x1000000u);             /* a damaged picture can leave its end event behind */
+    setup_ranges();
+    setup_memory(codec);
+    setup_bitstream();
+}
+
+void setup_surfaces(void)
+{
+    static const u32 dpb_users[] = { 0x639, 0x63d, 0x63b, 0x637, 0x62b, 0x60d };
+    static const u32 unused[] = { 0x343, 0x5c2, 0x353, 0x356, 0x345, 0x357, 0x388, 0x382, 0x383, 0x5a8,
+                                  0x5a9, 0x5ec, 0x5ed, 0x358, 0x28f };
+    static const u32 address_config[] = { 0x385, 0x346 };
+    static const u32 unused_entries[] = { 3, 0, 1, 16, 17 };
+    /* The memory layout differs from card to card; the driver leaves it here.
+     * Most units take only pipes, interleave, banks and shader engines. */
+    u32 config = rd(R_ADDR_CONFIG), simple = config & 0x18703fu, i;
+
+    for (i = 0; i < sizeof(dpb_users) / 4u; i++)
+        set_base(dpb_users[i], job.dpb.lo, job.dpb.hi);
+    set_base(0x635u, job.target.lo, job.target.hi);
+    set_base(0x60bu, job.target.lo, job.target.hi);
+    set_base(0x613u, job.ctx.lo, job.ctx.hi);
+    set_base(0x609u, job.ctx.lo, job.ctx.hi);
+    set_base(0x611u, job.scaling.lo, job.scaling.hi);
+    for (i = 0; i < sizeof(unused) / 4u; i++)
+        wr(unused[i], 0);
+    for (i = 0; i < 2u; i++)
+        wr(address_config[i], simple);
+    wr(0x977u, config);
+    table(4, simple);
+    table(14, simple);
+    for (i = 0; i < sizeof(unused_entries) / 4u; i++)
+        table(unused_entries[i], 0);
+
+    wr(0x29bu, job.chroma_offset);
+    wr(0x389u, job.chroma_offset);
+    wr(0x292u, (job.uv_pitch << 17) | job.pitch);
+    wr(0x38au, ((job.uv_pitch - 1u) << 16) | (job.pitch - 1u));
+    wr(R_MPC_PITCH, job.width);
+    wr(0x975u, job.swizzle);
+    wr(0x976u, job.swizzle);
+    wr(0x978u, 0x12u | ((0x08c0u >> ((job.swizzle & 3u) << 2)) & 15u));
+    wr(R_LAYOUT, layout());
+
+    wr(0x973u, 2);                      /* ? from here on */
+    wr(0x974u, 2);
+    wr(0x351u, 0x1080050u);
+    table(2, 0x3fff3fffu);
+    table(18, 0x00ff00ffu);
+    table(19, 0x1c0du);
+    table(7, 0x380du);
+}
+
+/* Picture size for the deblocking unit, width in units of 8 and height of 4.
+ * Above 4096 the top bits do not fit and have places of their own. */
+void set_filter_size(u32 w8, u32 h4)
+{
+    u32 x = w8 - 1u, y = h4 - 2u;
+
+    wr(0x545u, (y << 22) | ((x & 0x1ffu) << 14) | (x >> 9 << 8) | (y >> 10 << 10));
+}
+
+/* VCN 2.2 has two more line buffers and wants the picture size.  Untested. */
+static void setup_vcn22(void)
+{
+    static const u32 buffers[][2] = {
+        { 0x50, 0x18000000 }, { 0x58, 0x18006 }, { 0x51, 0x8001800 }, { 0x59, 0x8006 },
+    };
+    u32 i;
+
+    for (i = 0; i < sizeof(buffers) / sizeof(buffers[0]); i++) {
+        wr(0x33cu, buffers[i][0]);
+        wr(0x33du, buffers[i][1]);
+    }
+    table(0x2c, 0x185805u);
+    table(0x2d, job.height);
+    table(0x2e, job.width);
+}
+
+/* Switch on the units behind the parser. */
+void enable_picture_units(u32 mode, u32 residual_mode, u32 output_mode)
+{
+    u32 v22 = rd(R_VERSION) == VERSION_2_2;
+
+    wr(0x482u, residual_mode | (v22 ? 0x100000u : 0u));
+    wr(0x4c2u, mode | (v22 ? 0x40000u : 0u));
+    wr(0x542u, output_mode | (v22 ? 0x20000u : 0u));
+    wr(0x502u, mode | (v22 ? 0x40000u : 0u));
+    if (v22)
+        setup_vcn22();
+}
+
+/* Linear, and the standard, display and render tilings. */
+int layout_supported(u32 flags)
+{
+    /* bit 0 dynamic store, 7 low latency, 8 store was resized: no difference here */
+    if ((job.flags & ~0x181u) != flags || job.dpb_swizzle || job.luma_offset || job.dpb_mode != job.mode)
+        return 0;
+    if (job.target_size < 256u || job.dpb_size < 256u || job.dpb_pitch > 16384u || job.pitch > 16384u || job.uv_pitch > 16384u)
+        return 0;
+    if (job.swizzle == 0u)
+        return job.mode <= 1u;          /* GFX10 or GFX9 addressing */
+    return job.swizzle < 28u && ((0x0f200e22u >> job.swizzle) & 1u) && job.mode == 0u;
+}

@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-only
+obj-m := vcn_swap.o
+A := $(srctree)/drivers/gpu/drm/amd
+ccflags-y := -I$(A)/amdgpu -I$(A)/include -I$(A)/include/asic_reg -I$(A)/pm/inc -I$(A)/pm/swsmu -I$(A)/pm/swsmu/inc -I$(A)/pm/swsmu/smu11 -I$(A)/pm/powerplay/inc -I$(A)/acp/include -I$(A)/display -I$(A)/display/include -I$(A)/display/dc -I$(A)/display/amdgpu_dm -I$(A)/display/modules/inc -I$(A)/ras/ras_mgr -I$(A)/ras/rascore -I$(A)/amdkfd -I$(srctree)/drivers/gpu/drm

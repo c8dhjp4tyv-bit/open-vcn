@@ -1,0 +1,234 @@
+# Notes on the VCN 2 engine
+
+`R=0x...` is a register number from the kernel's `vcn_2_0_0_offset.h`. The VCPU, the
+small processor that runs the firmware, sees register R at `0x9feffe00 + R * 4`.
+
+## The processor
+
+It is a little-endian Tensilica Xtensa. The code starts at `0x60000000` and the reset
+vector is `0x60000180`. The free Xtensa compiler is big-endian. The instructions are
+the same, but `scripts/build_fw.py` has to swap constant data, renumber the bits of
+`bbci` and `bbsi`, and correct loads of half a word from the stack.
+
+| Address | Memory |
+| --- | --- |
+| `0x60000000` | firmware |
+| `0x61000000` | stack |
+| `0x62000000` | session data |
+| `0x63000000` to `0x67000000` | five windows to GPU memory |
+| `0x88000000` | memory shared with the driver |
+| `0xc9000000` | window for fences |
+
+R=0x1fc must stay 0. It holds the VMID of the firmware's own memory, survives a reset
+of the VCPU, and nobody else clears it.
+
+## Talking to the driver
+
+- Fence addresses use VMID 0. Wait for bit 5 of R=0x227 after the write.
+- Writing 1 to R=0x586 at the end of an indirect buffer starts a decode job.
+- R=0x26f is 2 when idle, 0x26 during decoding and 0x46 during encoding. The driver looks
+  at bit 2 before it switches VCN off. It must stay set as long as the engine works.
+- If the engine stops, AMD's firmware waits forever: no fence, still busy. The driver's
+  timeout then resets VCN. open-vcn does the same when the encoder stops. We tried it on the
+  PS5: with a build that stops in the middle of a picture, the driver reset VCN and the next
+  jobs ran. After a broken
+  picture in the decoder it resets the units itself and goes on.
+- If an encoded picture does not fit, both report success and the size it would have had.
+- While the driver sets up a ring, it sets bit 0 of byte 57, 58 or 59 in the shared
+  memory. Leave the ring alone then, or old jobs run again.
+
+## Reading the video
+
+The bits of the stream come through core ports. Two instructions that the assembler
+does not know drive them: `00 s3 a6` selects port `a[s]` and `t0 10 a6` moves `a[t]`
+through it.
+
+| Port | Result |
+| --- | --- |
+| 0, 1 | unsigned and signed Exp-Golomb value |
+| `n << 8 \| 2` | n bits |
+| 4 | 1 when a slice is ready; first wait for a bit of 0x3fc00000 in R=0x406, or the VCPU hangs |
+| 6 | start of the CABAC data |
+
+## Memory protection
+
+Context registers go through R=0x1e8 (index) and R=0x1e9 (data).
+
+- 0x99, 0x9a and 0x162 hold a VMID for each memory client.
+- 0x11f to 0x153 hold the first and last 256-byte block of each surface. Bits 40 to 55
+  of the addresses are in separate registers.
+
+## H.264
+
+The engine decodes a whole slice after one command.
+
+Interlaced video needs little more: a bit for MBAFF or for the top or bottom field in a
+dozen registers. A field is a picture of half the height. Its references are fields, with
+bit 5 (top) or 6 (bottom) in the slot number. `find_motion()` shows where direct blocks
+find the motion of a frame that was decoded as two fields, and the other way round. For
+this open-vcn notes in the session buffer which slots hold field pairs.
+
+- Port `mb_y << 16 | mb_x << 8 | 0x1d` starts a slice.
+- Port `0x1000c | type << 8 | tag << 12` waits for its end. `type` is 0 for I, 2 for P
+  and 4 for B. `tag` is bits 8 to 12 of the previous result; a wrong tag ends the wait
+  too early.
+- Before the registers change for the next slice, these must be 0: R=0x403 & 0x13ff,
+  R=0x483 & 0x8001, R=0x503 & 2, R=0x543 and R=0x4c3 & 0xf.
+
+## HEVC
+
+The firmware starts every coding tree block. For block (x, y):
+
+1. Wait until R=0x409, 0x481, 0x4c1 and 0x501 are 0.
+2. Move through port `next_x << 24 | y << 16 | x << 8 | 9`. `next_x` is 0 in the last
+   column.
+3. Wait again and use the port that names the neighbours of the block, `...0a`.
+   Selecting it starts the work, moving a word through it waits for the end. For the
+   last block, only select it.
+
+The word that comes back in step 3 is 1 at the end of a slice. Read the next header, use
+port `0xe`, wait for bit 24 of R=0x5a2 and for the units, then write the slice registers.
+A dependent slice needs none of that: port `0x10b` saves the CABAC contexts at the end of
+the one before and `0x20b` loads them.
+
+The neighbours are bits of the port: left 20, above 21, above right 22, above left 23.
+They count only inside the same slice. Bits 8 and up hold a block counter that starts at
+0 with every slice. See `block_port()` in `hevc.c`.
+
+Port `0xe` also ends the last slice. With WPP, port `0x80b` saves the CABAC contexts after the
+second block of a row. At the end of the row, ports `0xc`, `6` and `0x100b` restart
+CABAC with them.
+
+Reference pictures go into tables. R=0x4cd selects the table, R=0x4ce the index, and
+R=0x4cf takes the values.
+
+| Table | Content |
+| --- | --- |
+| 0x45 | offset of every picture slot |
+| 0x43 | order counts, list 1 from index 0x10 |
+| 0x41 | weights and offsets, list 1 from index 0x20 |
+
+10-bit reference pictures take 12 bits per sample. The registers that change are in
+`set_sample_size()` and `begin_picture()`. The width of the reference pictures comes from the driver.
+
+The driver may use more slots than the stream asks for, so the tables follow the
+highest slot in the message. PCM, long-term references, reordered lists and a few
+header flags are checked only against the register values of AMD's firmware, because
+no encoder we have makes such streams.
+
+## VP9
+
+The firmware reads the compressed header and starts every 64x64 block. The engine counts
+symbols and adapts the probabilities itself.
+
+- Port `n << 6 | 4` opens the next n bytes of the frame. Port `p << 8 | 0xc` reads one
+  bool with probability p.
+- The new probabilities go into the driver's table (`rvcn_dec_vp9_probs_t`). A field holds
+  the coded difference, `inv_map_table[x] - 1`, or 255 for no change. Motion vector fields
+  hold the new value, and a mask at the start says which ones are new.
+- R=0x340 to 0x342 copy tables between memory and the engine: the saved context before the
+  frame, the new one after it. Port 9 adapts the probabilities at the end.
+- A block starts with port `next_x << 24 | y << 16 | x << 8 | 8`, then the `...0a` port. Port
+  `end << 20 | start << 8 | 0xe` opens a tile, in units of 8 pixels.
+- Motion vectors and segment numbers of the last frame are needed again. Two buffers each
+  take turns. Which one is next is kept in the session buffer, because the frames of
+  several videos can be mixed.
+
+## Finishing a picture
+
+Wait for `CTX 0xa5 & 0x4cf0000 == 0x4cf0000`: only then is the picture in memory. Then
+reset the reader. Otherwise it goes on with the old address the next time VCN is
+powered up, and causes a page fault.
+
+## Pictures larger than 4096
+
+HEVC and VP9 go up to 8192x4352. Above 4096 in width or height some line buffers double,
+and the top bits of R=0x545 move to bits 8 and 10. See `set_filter_size()` and `wide` in
+the line buffer setup. Both are bit-exact on the PS5 up to 5120x2880; 8K does not fit into
+the memory of the test helper.
+
+## Encoding H.264
+
+The driver sends a list of packets. `encode.c` reads them, `h264_enc.c` runs the engine.
+There is one step for each 16x16 block, and up to three blocks are under way at once.
+
+- The encoder has a core port of its own: `00 7s a6` selects it, and `t0 50 a6` waits for
+  the oldest block. The first word is the number of bits so far, bit 0 of the second marks
+  the last block of a slice. If the engine stops, this blocks the VCPU for good. We know
+  of no register yet that tells beforehand.
+- R=0x180 starts a block. Bit 29 marks the last one of a slice. R=0x181 is `qp << 6`. Read
+  R=0x180 back before the port is used: ports do not wait for register writes.
+- Every 4 blocks R=0x189 fetches the next part of the source. Every 8 blocks it also
+  fetches the reference picture, up to 15 blocks ahead. Pictures must be at least 128 wide.
+- The slice header goes through a bit writer: value in R=0x6c3, length in R=0x6c2, start in
+  R=0x6c0. It has to be complete (bit 1 of R=0x6d7) before the third block starts.
+- R=0x5c3 has the busy bits: 0x180 for the fetches, 0x3d for the blocks, 0x38 for the
+  writer. At full speed these waits matter. Through the emulator it works without them.
+- R=0x6c5 is the length of the stream in bits.
+- P pictures with more than one slice stop the engine of the PS5, at the third block of the
+  second slice. AMD's firmware also stopped at the first P picture with several slices. We
+  do not know why. On the PS5 open-vcn uses one slice there. I pictures work.
+
+## Encoding HEVC
+
+`hevc_enc.c` works in steps of one 64x64 block. The stages of the engine sit on different
+blocks: while one is searched for motion, the one before gets its modes and the one before
+that is written and filtered. `encode_blocks()` moves all of them on by one block.
+
+- Each stage has one register that starts it: R=0x680 search, R=0x4fb prediction, R=0x490
+  modes, R=0x551 filter, R=0x700 and R=0x6cd output. The others only prepare values.
+- R=0x5c3 has the busy bits: 0x1181 for the search, 0x10bc for the modes, 0x11bd for all.
+- R=0x5ab and R=0x5c0 load the source and the older picture. Each row of blocks sees 48
+  lines more above and below. The window moves in pieces 64 wide.
+- The slice header must be ready before the second block is written.
+- Pictures two blocks wide stop the engine of the PS5, so open-vcn refuses anything below
+  192 (after rounding up to 64) in width.
+
+**The PS5 is not what it says.** It reports a version of its own (0x2001b), and AMD's firmware
+treats it like VCN 2.0. Its encoder is of the kind of VCN 2.2, which keeps more of the older
+picture: other line buffers, bit 19 of R=0x33f, bit 12 in the last word of the loads. With the
+settings of VCN 2.0 HEVC takes the colours of the older picture from the wrong places, and
+H.264 finds much worse motion. `encoder_is_22()` picks the right ones. When AMD's firmware is
+told that it runs on VCN 2.2, it writes the same HEVC as open-vcn, byte for byte.
+
+**One flaw is left**, also with AMD's firmware: in P pictures some blocks find the right motion
+but do not get the correction of their brightness. It shows at hard edges. A screen with
+scrolling text had 1233 bad 8x8 blocks in 60 pictures, H.264 had 4. The encoder's own copy
+of the picture has the same error, so the stream is valid. We do not know the setting yet.
+
+## More encoder input
+
+- 10 bit needs P010 input or RGB with 10 bits. The blocks get a different weight in the
+  last stage, see `weight_10bit()`.
+- SAO keeps a fifth block in the engine. The CABAC state of its flags is in R=0x6d3 after a
+  block and goes into R=0x709 before the next one.
+- For "VBAQ" the engine measures how busy each block is. In H.264 it changes the QP by
+  itself; in HEVC the firmware adds R=0x198 >> 22 to the QP of the block.
+- HEVC slices can start at any block. Neighbours in other slices do not count, see
+  `around()`. The PS5 gets one slice in P pictures, as in H.264.
+- An application can send a quality for each block (packet 0x14). The slice header has the
+  QP of the first block.
+- RGB passes through a unit at R=0x780 to R=0x7c2, see `enc_color.c`. It reads 8 pixels and
+  2 lines around each block. On the PS5 it gives wrong colours in H.264, also with AMD's
+  firmware. In HEVC it works.
+
+## Differences between cards
+
+We ran AMD's firmware for other cards in the emulator, with the answers of the PS5's
+engine. None of this has been tried on the cards.
+
+- AMD uses the same code for Navi12, Navi14, Renoir and Green Sardine. The Navi10 file
+  is older but drove the engine the same way in 232 pictures.
+- The memory layout differs. The driver leaves it in R=0xc0ca. R=0x977 takes the whole
+  value; R=0x385, R=0x346 and entries 4 and 14 behind R=0x39d take `value & 0x18703f`.
+- Version 0x20002 in R=0x5c9, which should be VCN 2.2, needs two more line buffers and
+  the picture size. See `setup_vcn22()` in `engine.c`.
+- The kernel lists MPEG-2, MPEG-4 and VC-1 for these cards. None of AMD's five files we
+  looked at decodes them: they read the message and report success without a picture.
+- On PC cards the driver uses dynamic power gating (bit 8 of R=0xc084) and leaves it to the
+  firmware which blocks have power. R=0xc080 has 2 bits for each block, 1 for on and 2 for
+  off: 0x2aaaa0 at the start, 0x2a5550 for decoding, 0x155560 for encoding. See `power()`.
+- `amdgpu.fw_load_type=0` asks the driver to load firmware without the PSP, which checks
+  signatures. We have not seen it work on a card.
+- During a job bit 31 of `PCTL_MMHUB_DEEPSLEEP` keeps the memory hub awake.
+- In VCN 2.5, more than half of the registers have other numbers.
