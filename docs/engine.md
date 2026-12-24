@@ -77,6 +77,17 @@ this open-vcn notes in the session buffer which slots hold field pairs.
 
 ## HEVC
 
+<img src="media/blocks.webp" width="400" align="right" hspace="16" alt="A dark picture lights up in 64 by 64 pixel blocks, row by row">
+
+An HEVC picture is a grid of blocks. The hardware can decode a block, but it does
+not know which one is next or what surrounds it.
+
+open-vcn reads the header of the picture, finds the older pictures it builds on and
+then starts every block by hand. A 1080p video at 30 frames per second takes more
+than 15,000 of these steps each second.
+
+<br clear="right">
+
 The firmware starts every coding tree block. For block (x, y):
 
 1. Wait until R=0x409, 0x481, 0x4c1 and 0x501 are 0.
@@ -191,13 +202,15 @@ settings of VCN 2.0 HEVC takes the colours of the older picture from the wrong p
 H.264 finds much worse motion. `encoder_is_22()` picks the right ones. The values of
 the motion search are our own.
 
-**One flaw is left**: in P pictures some blocks do not get the correction of their brightness,
-mostly where new detail enters a flat block. It does not depend on the QP. The encoder's own
-copy of the picture has the same error, so the stream is valid. The search settings make it
-better or worse. In 60 pictures of scrolling text AMD's values give 1233 bad 8x8 blocks, ours
-give 537, or 294 with the balance and quality presets. H.264 has 4. In six clips the longer search
-also needed 29 % fewer bits for the same quality. It takes up to four times as long, so 4K uses
-it only with the quality preset. Bit 24 of R=0x692 must stay set.
+**A fault in the engine.** In 16x16 and 32x32 blocks that take their motion from a neighbour
+("merge"), it never codes the luma that is left over, only the chroma. New detail in such a
+block gets lost, whatever the QP. AMD's firmware has the same marks. Bits 16 and 8 of R=0x692
+turn these blocks off, for 16x16 and 32x32. R=0x692 can change from block to block, R=0x4ff
+keeps its value. A still background then takes 18 more bits for each 64x64 block, so
+open-vcn turns them off only around blocks that took many bits in the last picture, after a
+key picture and in every 16th picture. See `plan_merge()`. In 60 pictures of scrolling text
+1233 bad 8x8 blocks became 40, and none stays longer than two pictures. The longer motion
+search takes up to four times as long, so 4K uses it only with the quality preset.
 
 ## More encoder input
 
@@ -212,8 +225,9 @@ it only with the quality preset. Bit 24 of R=0x692 must stay set.
 - An application can send a quality for each block (packet 0x14). The slice header has the
   QP of the first block.
 - RGB passes through a unit at R=0x780 to R=0x7c2, see `enc_color.c`. It reads 8 pixels and
-  2 lines around each block. On the PS5 it gives wrong colours in H.264, also with AMD's
-  firmware. In HEVC it works.
+  2 lines around each block. R=0x794 names a unit for
+  each colour. In H.264 AMD uses 0x40, 0x41 and 0x42, but the PS5 has no 0x42: red is lost and
+  blue takes its place, also with AMD's firmware. open-vcn uses 0x2a there.
 
 ## Differences between cards
 
