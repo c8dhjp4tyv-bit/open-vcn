@@ -4,6 +4,13 @@
 
 The free Xtensa compiler is big-endian and the VCPU is little-endian.  The
 instructions are encoded the same, so only data and a few operands change.
+
+Other build systems set these in the environment:
+  XTENSA_BIN  directory of the compiler
+  FW_SRC      directory of the sources
+  FW_BUILD    directory for temporary files
+  FW_OUT      firmware file to write
+  VCNTOOL     vcntool that is already built
 """
 import os
 import re
@@ -75,12 +82,13 @@ def sections(elf):
 
 def main():
     build = os.path.join(ROOT, "build", "idle") if os.environ.get("FW_SOURCES") else os.path.join(ROOT, "build")
+    build = os.environ.get("FW_BUILD", build)
     os.makedirs(build, exist_ok=True)
     elf = os.path.join(build, "fw.elf")
     code = os.path.join(build, "fw_code.bin")
     payload = os.path.join(build, "payload.bin")
     out = os.environ.get("FW_OUT", os.path.join(ROOT, "out", "open_vcn.bin"))
-    src = os.path.join(ROOT, "src", "xtensa")
+    src = os.environ.get("FW_SRC", os.path.join(ROOT, "src", "xtensa"))
 
     objs = [os.path.join(build, "start.o")]
     run([CC, "-mabi=call0", "-c", os.path.join(src, "start.S"), "-o", objs[0]])
@@ -93,7 +101,7 @@ def main():
         fix_byte_order(base + ".s")
         run([CC, "-mabi=call0", "-c", base + ".s", "-o", base + ".o"])
         objs.append(base + ".o")
-    run([LD, "-T", os.path.join(src, "link.ld"), "-o", elf, *objs])
+    run([LD, "--no-warn-execstack", "--no-warn-rwx-segments", "-T", os.path.join(src, "link.ld"), "-o", elf, *objs])
 
     secs = sections(elf)
     end = max(addr + size for _, _, addr, _, size in secs if addr >= BASE)
@@ -127,10 +135,12 @@ def main():
         f.write(header)
         f.write(image)
 
-    vcntool = os.path.join(ROOT, "build", "vcntool")
-    if not os.path.exists(vcntool):
-        run(["make", "-C", ROOT, "build/vcntool"])
-    os.makedirs(os.path.join(ROOT, "out"), exist_ok=True)
+    vcntool = os.environ.get("VCNTOOL")
+    if not vcntool:
+        vcntool = os.path.join(ROOT, "build", "vcntool")
+        if not os.path.exists(vcntool):
+            run(["make", "-C", ROOT, "build/vcntool"])
+    os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     run([vcntool, "pack", payload, out])
     print(f"payload: {len(header) + len(image)} bytes, code: {len(image)} bytes")
 
