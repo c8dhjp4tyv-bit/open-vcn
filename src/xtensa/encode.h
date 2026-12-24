@@ -37,6 +37,8 @@ struct encoder {
     u32 layers, layer;      /* number of temporal layers, the current one */
     u32 last_qp[4][2], last_bits[4][2]; /* I, P */
     u32 surplus[4];                     /* signed: bits spent above the target */
+    /* HEVC: 64x64 blocks that took many bits in the last picture, 64 for each row */
+    u32 detail[64][2], since_full;
 };
 
 #define LAYERS          4u

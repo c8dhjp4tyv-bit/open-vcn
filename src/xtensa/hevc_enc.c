@@ -12,6 +12,12 @@ static const u32 key_weights[52] = {
 };
 static const u32 *const weights[2] = { key_weights, qp_weights };
 
+/* Kinds of blocks to try (?), see plan_merge(). */
+#define MERGE           0xfff0f0ffu
+#define NO_MERGE        0xfff1f1ffu     /* bit 16 for 16x16, bit 8 for 32x32 */
+#define DETAIL_BITS     320u
+#define FULL_PICTURES   16u
+
 struct shape {
     u32 w, h, cols, rows, blocks, p;
     u32 per_slice;
@@ -144,8 +150,6 @@ static void motion_search(const struct shape *s)
         { 0x69d, 5 }, { 0x69e, 0 }, { 0x694, 0x10 }, { 0x693, 0x805 },
     };
 
-    u32 sizes = 0xfff0f0ffu;            /* of blocks to try (?) */
-
     wr(0x688u, 0x98000000u | (s->h >> 2 << 16) | s->w);
     wr(0x696u, s->ten ? 0x2251cu : 0x51cu);
     wr(0x68bu, 0x4042020u);
@@ -154,13 +158,12 @@ static void motion_search(const struct shape *s)
     wr(0x695u, 0xe6801u | (s->amp ? 0x800000u : 0u));
     wr(0x68cu, 0x100000u);
     SET(speed);
-    wr(0x692u, sizes);
     wr(0x4c8u, (s->h >> 3 << 16) | s->w);
     wr(0x4cbu, 0xa0000000u + (s->h >> 2 << 16) + s->w);
     wr(0x4c9u, 4);
     wr(0x4cau, s->ten ? 0xaa10400u : 0xa10400u);
     wr(0x4feu, 0x54u);
-    wr(0x4ffu, sizes);
+    wr(0x4ffu, MERGE);                  /* the rest of the value has to be the same as in 0x692 */
 }
 
 static void picture(volatile struct encoder *e, const struct shape *s)
@@ -438,8 +441,52 @@ static void prepare_search(const struct shape *s, u32 n)
     wr(0x681u, (intra_bits(s, n) ? 0x40000000u : 0u) | ((n & 1u) << 25) | (qp << 18) | ((weight_of(qp, s->p) >> 1) & ~15u) | around(s, n));
 }
 
+/* The engine has a fault: in blocks that take their motion from a neighbour ("merge")
+ * it never codes the luma that is left over, only the chroma.  New detail in such a
+ * block gets lost.  Without them there are no such marks, but a still background costs
+ * more, 18 bits for 64x64 pixels.  So they are only allowed where the last picture took
+ * few bits, and nowhere after a key picture and in every 16th. */
+static u32 careful[64][2];
+
+static void plan_merge(volatile struct encoder *e, const struct shape *s)
+{
+    u32 all = e->since_full == 0u, y;
+
+    for (y = 0; y < s->rows; y++) {
+        u32 a = e->detail[y][0], b = e->detail[y][1];
+
+        if (y) {
+            a |= e->detail[y - 1u][0];
+            b |= e->detail[y - 1u][1];
+        }
+        if (y + 1u < s->rows) {
+            a |= e->detail[y + 1u][0];
+            b |= e->detail[y + 1u][1];
+        }
+        careful[y][0] = all ? ~0u : a | a << 1 | a >> 1 | b << 31;
+        careful[y][1] = all ? ~0u : b | b << 1 | b >> 1 | a >> 31;
+    }
+    for (y = 0; y < 64u; y++)
+        e->detail[y][0] = e->detail[y][1] = 0;
+    e->since_full = s->p ? (e->since_full + 1u) % FULL_PICTURES : 0u;
+}
+
+/* The bits of block n - 1 are written, those of n not yet begun. */
+static void note_bits(volatile struct encoder *e, const struct shape *s, u32 n)
+{
+    static u32 before;
+    u32 bits = rd(0x6c5u), x = (n - 1u) % s->cols, y = (n - 1u) / s->cols;
+
+    if (n && bits - before > DETAIL_BITS)
+        e->detail[y][x >> 5] |= 1u << (x & 31u);
+    before = bits;
+}
+
 static void start_search(const struct shape *s, u32 n)
 {
+    u32 x = n % s->cols, y = n / s->cols;
+
+    wr(0x692u, careful[y][x >> 5] >> (x & 31u) & 1u ? NO_MERGE : MERGE);
     wr(0x680u, ((n % 3u) << 28) | ((n % s->slots) << 25) | ((n % 6u) << 18) | at(s, n));
 }
 
@@ -598,6 +645,7 @@ static int encode_blocks(volatile struct encoder *e, const struct shape *s)
             if (starts_slice(s, n - 1u))
                 ok &= slice_header(e, s, n - 1u);
             ok &= wait_idle(R_BUSY, BUSY_ALL);
+            note_bits(e, s, n - 1u);
             pass_sao_state(s, n - 1u);
             prepare_modes(s, n);
             prepare_prediction(s, n);
@@ -630,6 +678,8 @@ static int encode_blocks(volatile struct encoder *e, const struct shape *s)
         }
         ok &= wait_idle(R_BUSY, BUSY_MODES);
         if (n) {
+            if (s->p)
+                note_bits(e, s, n - 1u);
             pass_sao_state(s, n - 1u);
             start_filter(s, n - 1u);
         }
@@ -691,6 +741,7 @@ int hevc_encode(volatile struct encoder *e, u32 qp, struct encoder_result *r)
     s.refresh = e->refresh[0] <= 2u && e->refresh[2] ? e->refresh[0] : 0u;
     s.from = e->refresh[1] & 0xffffu;
     s.to = s.from + (e->refresh[2] & 0xffffu);
+    plan_merge(e, &s);
     start_qp_map(e);
     encoder_begin(0x1cu, s.p ? 0xfcf26ae1u : 0xfdf36ae5u, s.ten ? 0x50000000u : 0u);
     encoder_surfaces(e, s.p, limit);
