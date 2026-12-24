@@ -564,9 +564,118 @@ static int supported(void)
            job.vp9[FIRST_PART / 4] < job.bs_size - skipped() && msg8(TILE_ROWS) <= 2u && msg8(TILE_COLS) <= 6u;
 }
 
+static int run_engine(const struct frame *f, u32 last, u32 odd, u32 odd_map, u32 have_map)
+{
+    u32 i, ok = 0;
+
+    begin_picture(f);
+    if (wait_set(0x406u, 0x3fc00000u)) {
+        reset_contexts();
+        (void)vcpu_port(PORT_PART(skipped()), 0);
+        (void)vcpu_port(0xdu, 0);
+        table_at = map_data(job.scaling.lo, job.scaling.hi);
+        for (i = 0; i < P_COEF; i += 4u)
+            MEM32(table_at + i) = 0;
+        for (; i < 2000u; i += 4u)
+            MEM32(table_at + i) = 0xffffffffu;
+        MEM32(table_at + 2000u) = 0x0000ffffu;
+        for (i += 4u; i < P_BYTES; i += 4u)
+            MEM32(table_at + i) = 0;
+        (void)vcpu_port(PORT_PART(job.vp9[FIRST_PART / 4]), 0);
+        if (!bit()) {                                   /* marker */
+            read_compressed_header();
+            (void)vcpu_port(0xdu, 0);
+            flush_data();
+            setup_picture(f, last, odd, odd_map, have_map);
+            ok = (u32)decode_tiles(f);
+        }
+        else
+            flush_data();                               /* the fence must find nothing in the cache */
+        if (ok) {
+            (void)vcpu_port(9u, 0);                     /* adapt the probabilities */
+            ok = wait_set(0x5a2u, 0x1000000u);
+            wr(0x5a3u, 0x1000000u);
+            ok = ok && units_idle() && memory_idle();
+            if (flags() & F_REFRESH) {
+                wr(0x3abu, 0x5422u);
+                copy_table(T_NEW, CTX_BYTES * (1u + context()), 1);
+            }
+        }
+    }
+    wr(0x3a9u, 0x400822u);                              /* as the other codecs expect it */
+    wr(0x3aau, 0x300bu);
+    wr(0x39fu, 0x300bu);
+    wr(0x33fu, 2);
+    end_picture();
+    return (int)ok;
+}
+
+static void set_msg8(u32 n, u32 v)
+{
+    job.vp9[n >> 2] = (job.vp9[n >> 2] & ~(255u << ((n & 3u) << 3))) | v << ((n & 3u) << 3);
+}
+
+/* The engine stops in the middle of a damaged picture, and what has reached memory by
+ * then is different each time.  So let it decode another one in its place: the last
+ * picture again, or grey.  That takes nothing but zeros, with a segment that says
+ * "take the last picture, nothing is left over" for all blocks. */
+static int replace_picture(struct frame *f, u32 last, u32 odd, u32 odd_map)
+{
+    enum { HEAD = 256, FIRST = 512, SPARE = CTX_MOTION_B + 0x440000 };   /* behind the motion of 8192x4352 */
+    u32 s = map_data(job.session.lo, job.session.hi), size = (job.width << 16) | job.height, i, at, p, bytes, ref = 3;
+
+    for (i = 0; i < 3u && !intra(); i++) {
+        if (ref == 3u && msg8(REFS + i) != msg8(CUR_SLOT) && MEM32(s + S_SIZES + msg8(REFS + i) * 4u) == size)
+            ref = i;
+    }
+    MEM32(s + S_MAP_VALID) = 0;
+    flush_data();
+    ref = ref < 3u ? msg8(REFS + ref) : 255u;
+
+    f->tile_rows = 0;
+    f->tile_cols = f->cols > 64u;
+    bytes = 32u * f->cols * f->rows + 64u;
+    job.bs.lo = job.ctx.lo + SPARE;
+    job.bs.hi = job.ctx.hi + (job.bs.lo < job.ctx.lo);
+    job.bs_size = HEAD + FIRST + bytes;
+    for (at = 0; at < job.bs_size; at += 0x2000u) {
+        p = map_data(job.bs.lo + at, job.bs.hi + (job.bs.lo + at < at));
+        for (i = 0; i < 0x2000u; i += 4u)
+            MEM32(p + i) = 0;
+        if (at == 0u && f->tile_cols)   /* size of the first tile, the high byte comes first */
+            MEM32(p + HEAD + FIRST) = (bytes >> 1 & 255u) << 24 | (bytes >> 9 & 255u) << 16 | (bytes >> 17 & 255u) << 8;
+        flush_data();
+    }
+    p = map_data(job.scaling.lo, job.scaling.hi) + P_SEGMENTS;
+    for (i = 0; i < 8u; i++)            /* bits 24 to 27: which picture, 1 is the last */
+        MEM32(p + 4u * i) = 1u << 24;
+    MEM32(p + 40u) = 0x0c000000u;       /* a byte for each segment: features 2 (picture) and 3 (nothing left over) */
+    MEM32(p + 44u) = 0x0c0c0c0cu;
+    MEM32(p + 48u) = 0x000c0c0cu;
+    flush_data();
+
+    job.vp9[0] = F_INTER | F_SEGMENTS | (ref == 255u ? F_INTRA_ONLY : 0u);
+    for (i = LEVEL; i < TILE_COLS; i++)
+        set_msg8(i, 0);
+    set_msg8(BASE_Q, 60);               /* 0 would be lossless */
+    set_msg8(RESET, 0);
+    set_msg8(INTERP, 0);
+    for (i = 0; i < 3u; i++) {
+        set_msg8(SIGN_BIAS + i, 0);
+        if (ref != 255u)
+            set_msg8(REFS + i, ref);
+    }
+    job.vp9[HEADER / 4] = HEAD;
+    job.vp9[FIRST_PART / 4] = FIRST;
+    if (run_engine(f, last, odd, odd_map, 0))
+        return 1;
+    soft_reset(0x39b12u);               /* very rarely it still hangs: all units */
+    return run_engine(f, last, odd, odd_map, 0);
+}
+
 int vp9_decode(void)
 {
-    u32 s, last, frames, maps, i, size, form, have_map, ok = 0;
+    u32 s, last, frames, maps, i, size, form, have_map, ok;
     struct frame f;
 
     if (!layout_supported(SEPARATE_STORE) || !supported())
@@ -630,44 +739,8 @@ int vp9_decode(void)
     MEM32(s + S_MAPS) = maps + ((flags() & F_SEGMENTS) && (flags() & F_SEG_MAP) ? 1u : 0u);
     flush_data();
 
-    begin_picture(&f);
-    if (wait_set(0x406u, 0x3fc00000u)) {
-        reset_contexts();
-        (void)vcpu_port(PORT_PART(skipped()), 0);
-        (void)vcpu_port(0xdu, 0);
-        table_at = map_data(job.scaling.lo, job.scaling.hi);
-        for (i = 0; i < P_COEF; i += 4u)
-            MEM32(table_at + i) = 0;
-        for (; i < 2000u; i += 4u)
-            MEM32(table_at + i) = 0xffffffffu;
-        MEM32(table_at + 2000u) = 0x0000ffffu;
-        for (i += 4u; i < P_BYTES; i += 4u)
-            MEM32(table_at + i) = 0;
-        (void)vcpu_port(PORT_PART(job.vp9[FIRST_PART / 4]), 0);
-        if (!bit()) {                                   /* marker */
-            read_compressed_header();
-            (void)vcpu_port(0xdu, 0);
-            flush_data();
-            setup_picture(&f, last, frames & 1u, maps & 1u, have_map);
-            ok = (u32)decode_tiles(&f);
-        }
-        else
-            flush_data();                               /* the fence must find nothing in the cache */
-        if (ok) {
-            (void)vcpu_port(9u, 0);                     /* adapt the probabilities */
-            ok = wait_set(0x5a2u, 0x1000000u);
-            wr(0x5a3u, 0x1000000u);
-            ok = ok && units_idle() && memory_idle();
-            if (flags() & F_REFRESH) {
-                wr(0x3abu, 0x5422u);
-                copy_table(T_NEW, CTX_BYTES * (1u + context()), 1);
-            }
-        }
-    }
-    wr(0x3a9u, 0x400822u);                              /* as the other codecs expect it */
-    wr(0x3aau, 0x300bu);
-    wr(0x39fu, 0x300bu);
-    wr(0x33fu, 2);
-    end_picture();
+    ok = (u32)run_engine(&f, last, frames & 1u, maps & 1u, have_map);
+    if (!ok)
+        (void)replace_picture(&f, last, frames & 1u, maps & 1u);
     return (int)ok;
 }
