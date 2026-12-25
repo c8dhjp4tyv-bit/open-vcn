@@ -13,7 +13,7 @@ Open source firmware for VCN 2, the video engine in AMD graphics chips.
 [![build](https://github.com/c8dhjp4tyv-bit/open-vcn/actions/workflows/build.yml/badge.svg)](https://github.com/c8dhjp4tyv-bit/open-vcn/actions/workflows/build.yml)
 [![License: GPL-2.0-only](https://img.shields.io/badge/license-GPL--2.0--only-blue)](LICENSE)
 
-Experimental. It works on the PlayStation 5, the only device it has been tested on.
+Experimental. It works on the PlayStation 5 Slim, the only device it has been tested on.
 
 ### Documentation
 
@@ -35,6 +35,14 @@ replacement that you can read, change and build yourself.
 | **H.264** | ✅ 8-bit, progressive and interlaced | ✅ 8-bit, up to 4K |
 | **HEVC** | ✅ 8-bit and 10-bit | ✅ 8-bit and 10-bit, up to 4K |
 | **VP9** | ✅ 8-bit and 10-bit, up to 4K | – |
+
+Not supported or not perfect yet:
+
+- VP9 pictures that refer to pictures of another size.
+- Damaged H.264 and HEVC pictures are reported as failed, but not repaired.
+- The engine has a fault that loses detail in some HEVC blocks when it encodes. open-vcn
+  avoids nearly all of them, see [the notes](docs/engine.md#encoding-hevc).
+- If the engine stops, the driver has to reset VCN. That ends all running video jobs.
 
 ## Supported hardware
 
@@ -59,7 +67,9 @@ git clone https://github.com/c8dhjp4tyv-bit/open-vcn && cd open-vcn
 make && make fw
 ```
 
-The firmware is `out/open_vcn.bin`.
+The firmware is `out/open_vcn.bin`. GCC 16.2 with binutils 2.47 always makes the same file,
+wherever you build it. Other build systems can set the paths in the environment, see
+[`build_fw.py`](scripts/build_fw.py).
 
 ## Running the tests
 
@@ -73,7 +83,7 @@ make emu-test
 
 > [!WARNING]
 > A bad build can freeze the GPU until you reboot. Save your work first. The test tools
-> only change the firmware in memory, so a reboot always brings AMD's back.
+> only change the firmware in memory, so a reboot always brings the installed one back.
 
 You need Linux on the console, root access over `adb`, FFmpeg on your computer and the build
 directory of the kernel that runs on the console.
@@ -108,8 +118,9 @@ another VCN 2 card, even if it does not work.
 ## Where it comes from
 
 We learned how the chip works from the Linux driver, Mesa, AMD's firmware in a disassembler
-and recordings of what that firmware does on a real PS5. So this is not a clean-room project.
-The code is our own, and there are no AMD files in this repository.
+and recordings of what that firmware does on a real PS5. Many register values come from those
+recordings. So this is not a clean-room project. The code is our own, and there are no AMD
+files in this repository.
 
 ## License
 

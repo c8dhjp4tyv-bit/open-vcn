@@ -20,7 +20,7 @@ The engine loses detail in some HEVC blocks. open-vcn avoids nearly all of them,
 
 ## Size
 
-![Firmware size: open-vcn 59 KB, AMD 404 KB](media/size.svg)
+![Firmware size: open-vcn 62 KB, AMD 404 KB](media/size.svg)
 
 It is small partly because it does less: AMD's file can look at a picture twice before it
 encodes it, and its rate control has more modes.
