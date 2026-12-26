@@ -5,19 +5,21 @@
 #include "encode.h"
 #include "engine.h"
 
-struct setting { u32 r, value; };
+struct setting {
+    u32 r, value;
+};
 void set_all(const struct setting *s, u32 count);
 void buffer(u32 index, u32 value);
 void buffers(const struct setting *s, u32 count);
-#define SET(list) set_all(list, sizeof(list) / sizeof(list[0]))
+#define SET(list)     set_all(list, sizeof(list) / sizeof(list[0]))
 #define BUFFERS(list) buffers(list, sizeof(list) / sizeof(list[0]))
 
 /* What to wait for in MDM_ENC_PIPE_BUSY. */
-#define BUSY_ANY        0x1fff003fu
-#define BUSY_FETCH      (BUSY_RD_CUR | BUSY_RD_REF)
-#define BUSY_WRITER     (BUSY_SDB | BUSY_ENT | BUSY_ENT_HEADER)
-#define BUSY_PIPE       (BUSY_IME | BUSY_SIT | BUSY_WRITER)
-#define ACTIVITY_ON  0x6000000u /* in R=0x19d: measure how busy each block is */
+#define BUSY_ANY           0x1fff003fu
+#define BUSY_FETCH         (BUSY_RD_CUR | BUSY_RD_REF)
+#define BUSY_WRITER        (BUSY_SDB | BUSY_ENT | BUSY_ENT_HEADER)
+#define BUSY_PIPE          (BUSY_IME | BUSY_SIT | BUSY_WRITER)
+#define ACTIVITY_ON        0x6000000u /* in R=0x19d: measure how busy each block is */
 #define ACTIVITY_RULE(ten) ((ten) ? 0xf917020cu : 0xfa97020cu) /* in R=0x19e (?) */
 
 extern const u32 qp_weights[52];
@@ -40,6 +42,7 @@ int wait_idle(u32 r, u32 mask);
 void push(u32 value, u32 bits);
 void push_ue(u32 value);
 void fill_byte(void);
-int write_header(volatile struct encoder *e, void (*gap)(volatile struct encoder *, u32, u32, int), u32 first, int qp_delta);
+int write_header(volatile struct encoder *e, void (*gap)(volatile struct encoder *, u32, u32, int),
+                 u32 first, int qp_delta);
 
 #endif

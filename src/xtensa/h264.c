@@ -4,21 +4,52 @@
 #include "engine.h"
 
 /* Word offsets in rvcn_dec_message_avc_t. */
-enum { AVC_PROFILE = 0, AVC_LEVEL = 1, AVC_SPS = 2, AVC_PPS = 3, AVC_FRAME_NUM = 65, AVC_FN_LIST = 66,
-       AVC_POC = 82, AVC_POC_LIST = 84, AVC_CUR_SLOT = 116, AVC_MISSING = 279, AVC_USED = 280 };
+enum {
+    AVC_PROFILE = 0,
+    AVC_LEVEL = 1,
+    AVC_SPS = 2,
+    AVC_PPS = 3,
+    AVC_FRAME_NUM = 65,
+    AVC_FN_LIST = 66,
+    AVC_POC = 82,
+    AVC_POC_LIST = 84,
+    AVC_CUR_SLOT = 116,
+    AVC_MISSING = 279,
+    AVC_USED = 280
+};
 /* Byte offsets. */
-enum { AVC_CHROMA = 16, AVC_DEPTH_Y = 17, AVC_DEPTH_C = 18, AVC_LOG2_FN = 19, AVC_POC_TYPE = 20,
-       AVC_LOG2_POC = 21, AVC_NUM_REFS = 22, AVC_QP = 24, AVC_CB_QP = 26, AVC_CR_QP = 27, AVC_FMO = 28,
-       AVC_L0 = 30, AVC_L1 = 31, AVC_SLOTS = 472 };
+enum {
+    AVC_CHROMA = 16,
+    AVC_DEPTH_Y = 17,
+    AVC_DEPTH_C = 18,
+    AVC_LOG2_FN = 19,
+    AVC_POC_TYPE = 20,
+    AVC_LOG2_POC = 21,
+    AVC_NUM_REFS = 22,
+    AVC_QP = 24,
+    AVC_CB_QP = 26,
+    AVC_CR_QP = 27,
+    AVC_FMO = 28,
+    AVC_L0 = 30,
+    AVC_L1 = 31,
+    AVC_SLOTS = 472
+};
 enum { SPS_DIRECT_8X8 = 1, SPS_MBAFF = 2, SPS_FRAMES_ONLY = 4, SPS_NO_POC_DELTA = 8 };
-enum { PPS_T8X8 = 1, PPS_REDUNDANT = 2, PPS_DEBLOCK = 8, PPS_WEIGHT_B_SHIFT = 4, PPS_WEIGHT_P = 0x40,
-       PPS_POC_ORDER = 0x80, PPS_CABAC = 0x100 };
+enum {
+    PPS_T8X8 = 1,
+    PPS_REDUNDANT = 2,
+    PPS_DEBLOCK = 8,
+    PPS_WEIGHT_B_SHIFT = 4,
+    PPS_WEIGHT_P = 0x40,
+    PPS_POC_ORDER = 0x80,
+    PPS_CABAC = 0x100
+};
 
 enum { SLICE_P = 0, SLICE_B = 1, SLICE_I = 2 };
 
 /* Slice events. */
-#define PORT_SLICE_START(x, y)  (((y) << 16) | ((x) << 8) | 0x1du)
-#define PORT_STOP               0xfu
+#define PORT_SLICE_START(x, y) (((y) << 16) | ((x) << 8) | 0x1du)
+#define PORT_STOP              0xfu
 /* Result: bit 31 error, bits 13.. next macroblock, bits 8..12 the tag for
  * the next wait.  With a wrong tag the port returns too early. */
 #define PORT_SLICE_WAIT(type, tag) (0x1000cu | ((type) << 8) | ((tag) << 12))
@@ -48,13 +79,16 @@ static void enable_units(void)
 static void setup_line_buffers(void)
 {
     static const u32 direct[][3] = {
-        { VCN_LINE_A(11), 0x10000000, 0x2806 }, { VCN_LINE_A(12), 0x10000280, 0x1806 }, { VCN_LINE_A(7), 0x10000400, 0x10006 },
-        { VCN_LINE_A(8), 0x04001400, 0x4006 }, { VCN_LINE_A(13), 0x10001800, 0x3606 }, { VCN_LINE_A(14), 0x10001b60, 0x2606 },
+        { VCN_LINE_A(11), 0x10000000, 0x2806 }, { VCN_LINE_A(12), 0x10000280, 0x1806 },
+        { VCN_LINE_A(7), 0x10000400, 0x10006 }, { VCN_LINE_A(8), 0x04001400, 0x4006 },
+        { VCN_LINE_A(13), 0x10001800, 0x3606 }, { VCN_LINE_A(14), 0x10001b60, 0x2606 },
         { VCN_LINE_A(15), 0x10001dc0, 0x3006 },
     };
     static const u32 indexed[][4] = {
-        { VCN_LINE_E(1), 0x06000038, VCN_LINE_E_SIZE(1), 0x6006 }, { 0x12, 0x10000638, 0x1a, 0x3c06 },
-        { VCN_LINE_F(5), 0x06000000, VCN_LINE_F_SIZE(5), 0x6006 }, { VCN_LINE_F(6), 0x0e000600, VCN_LINE_F_SIZE(6), 0xe006 },
+        { VCN_LINE_E(1), 0x06000038, VCN_LINE_E_SIZE(1), 0x6006 },
+        { 0x12, 0x10000638, 0x1a, 0x3c06 },
+        { VCN_LINE_F(5), 0x06000000, VCN_LINE_F_SIZE(5), 0x6006 },
+        { VCN_LINE_F(6), 0x0e000600, VCN_LINE_F_SIZE(6), 0xe006 },
     };
     u32 i;
 
@@ -63,38 +97,39 @@ static void setup_line_buffers(void)
         wr(direct[i][0], direct[i][1]);
         wr(direct[i][0] + 16u, direct[i][2]);
     }
-    wr(VCN_LINE_B(4), 0x40010000u); wr(VCN_LINE_B_SIZE(4), 0x4006u);
-    wr(VCN_LINE_B(3), 0x40010800u); wr(VCN_LINE_B_SIZE(3), 0x4006u);
-    wr(VCN_LINE_B(5), 0x40001000u); wr(VCN_LINE_B_SIZE(5), 0x1006u);
-    wr(VCN_LINE_B(8), 0x0e001100u); wr(VCN_LINE_B_SIZE(8), 0xe006u);
-    wr(VCN_LINE_C(6), 0x0e010000u); wr(VCN_LINE_C_SIZE(6), 0x1c6u);
+    wr(VCN_LINE_B(4), 0x40010000u);
+    wr(VCN_LINE_B_SIZE(4), 0x4006u);
+    wr(VCN_LINE_B(3), 0x40010800u);
+    wr(VCN_LINE_B_SIZE(3), 0x4006u);
+    wr(VCN_LINE_B(5), 0x40001000u);
+    wr(VCN_LINE_B_SIZE(5), 0x1006u);
+    wr(VCN_LINE_B(8), 0x0e001100u);
+    wr(VCN_LINE_B_SIZE(8), 0xe006u);
+    wr(VCN_LINE_C(6), 0x0e010000u);
+    wr(VCN_LINE_C_SIZE(6), 0x1c6u);
     for (i = 0; i < 4u; i++) {
-        wr(VCN_BUFFER_INDEX, indexed[i][0]); wr(VCN_BUFFER_DATA, indexed[i][1]);
-        wr(VCN_BUFFER_INDEX, indexed[i][2]); wr(VCN_BUFFER_DATA, indexed[i][3]);
+        wr(VCN_BUFFER_INDEX, indexed[i][0]);
+        wr(VCN_BUFFER_DATA, indexed[i][1]);
+        wr(VCN_BUFFER_INDEX, indexed[i][2]);
+        wr(VCN_BUFFER_DATA, indexed[i][3]);
     }
 }
 
 /* Units that this codec needs. */
-#define CLOCKS (SUVD_SRE | SUVD_SIT | SUVD_SMP | SUVD_SCM | SUVD_SDB | SUVD_SRE_H264 | \
-            SUVD_SIT_H264 | SUVD_SCM_H264 | SUVD_SDB_H264 | SUVD_SCLR | SUVD_UVD_SC)
+#define CLOCKS                                                                                     \
+    (SUVD_SRE | SUVD_SIT | SUVD_SMP | SUVD_SCM | SUVD_SDB | SUVD_SRE_H264 | SUVD_SIT_H264 |        \
+     SUVD_SCM_H264 | SUVD_SDB_H264 | SUVD_SCLR | SUVD_UVD_SC)
 
 static void begin_picture(void)
 {
     static const u32 unused[] = {
-        VCN_UNKNOWN_38B,
-        VCN_UNKNOWN_9E8,
-        VCN_UNKNOWN_9ED,
-        VCN_UNKNOWN_9E9,
-        VCN_UNKNOWN_9EA,
-        VCN_UNKNOWN_9EE,
-        VCN_UNKNOWN_9EB,
-        VCN_UNKNOWN_9EC,
-        VCN_UNKNOWN_51C,
+        VCN_UNKNOWN_38B, VCN_UNKNOWN_9E8, VCN_UNKNOWN_9ED, VCN_UNKNOWN_9E9, VCN_UNKNOWN_9EA,
+        VCN_UNKNOWN_9EE, VCN_UNKNOWN_9EB, VCN_UNKNOWN_9EC, VCN_UNKNOWN_51C,
     };
     u32 i;
 
     begin_common(CODEC_H264, SUVD_ALL & ~CLOCKS);
-    if (job.fresh) {                    /* the reader needs one dry start */
+    if (job.fresh) { /* the reader needs one dry start */
         wr(VCN_PARSER_CTRL, 0xff402bu);
         start_reader();
         clocks_ready();
@@ -105,10 +140,10 @@ static void begin_picture(void)
         setup_bitstream();
         job.fresh = 0;
     }
-    setup_surfaces();                   /* a reset clears these registers */
+    setup_surfaces(); /* a reset clears these registers */
     for (i = 0; i < sizeof(unused) / 4u; i++)
         wr(unused[i], 0);
-    wr(VCN_UNKNOWN_400, 0x25df8u);               /* ? */
+    wr(VCN_UNKNOWN_400, 0x25df8u); /* ? */
     wr(VCN_UNKNOWN_433, 0x615f8u);
     wr(VCN_SAMPLE_FORMAT_3AA, 0x300bu);
     wr(VCN_SAMPLE_FORMAT_39F, 0x300bu);
@@ -123,15 +158,22 @@ static void begin_picture(void)
 
 /* What the picture is.  A field is a picture of half the height. */
 enum { FRAME = 0, TOP = 1, BOTTOM = 2 };
-static volatile struct { u32 part, mbaff, mbs; } pic;
+static volatile struct {
+    u32 part, mbaff, mbs;
+} pic;
 
 /* poc: top, poc2: bottom, key: for the order.  used: bit 0 top, bit 1 bottom. */
-struct ref { int num; u32 poc, poc2; int key; u32 slot, lt, missing, used; };
+struct ref {
+    int num;
+    u32 poc, poc2;
+    int key;
+    u32 slot, lt, missing, used;
+};
 static volatile struct ref refs[16];
 static volatile u32 slice_tag;
 static volatile u32 nrefs;
-static volatile u32 last_slot;              /* highest picture number in use */
-static volatile u32 list[2][33];           /* index into refs, bits 8 and 9: TOP or BOTTOM */
+static volatile u32 last_slot;   /* highest picture number in use */
+static volatile u32 list[2][33]; /* index into refs, bits 8 and 9: TOP or BOTTOM */
 static volatile u32 list_count[2];
 static volatile u32 list_len[2];
 
@@ -155,13 +197,13 @@ static void find_places(u32 room)
         if (!refs[i].missing && refs[i].slot < NUMBERS)
             live |= 1u << refs[i].slot;
     }
-    for (i = 0; i < NUMBERS; i++) {         /* 0: none, else the place + 1 */
+    for (i = 0; i < NUMBERS; i++) { /* 0: none, else the place + 1 */
         if (!(live >> i & 1u) || place[i] > room || (place[i] && (taken >> (place[i] - 1u) & 1u)))
             place[i] = 0;
         if (place[i])
             taken |= 1u << (place[i] - 1u);
     }
-    for (i = 0; i <= NUMBERS; i++) {        /* the current picture comes last */
+    for (i = 0; i <= NUMBERS; i++) { /* the current picture comes last */
         u32 n = i < NUMBERS ? i : cur;
 
         if (place[n] || (i < NUMBERS && !(live >> n & 1u)))
@@ -219,11 +261,11 @@ static void load_refs(u32 max_fn)
         r->poc = job.avc[AVC_POC_LIST + (i << 1)];
         r->poc2 = job.avc[AVC_POC_LIST + (i << 1) + 1u];
         r->key = (int)r->poc2 < (int)r->poc ? (int)r->poc2 : (int)r->poc;
-        if (r->slot == job.avc[AVC_CUR_SLOT])   /* the first field of this frame */
+        if (r->slot == job.avc[AVC_CUR_SLOT]) /* the first field of this frame */
             r->key = (int)(r->used == 2u ? r->poc2 : r->poc);
         nrefs++;
     }
-    if (nrefs == 0u) {                  /* a list entry must name something */
+    if (nrefs == 0u) { /* a list entry must name something */
         refs[0].slot = job.avc[AVC_CUR_SLOT] & 0x7fu;
         refs[0].num = refs[0].key = 0;
         refs[0].poc = refs[0].poc2 = refs[0].lt = refs[0].missing = 0;
@@ -242,7 +284,7 @@ static int sorts_before(u32 a, u32 b, u32 mode, int cur)
     if (x->lt)
         return x->num < y->num;
     if (mode == 0u)
-        return x->num > y->num;     /* P: newest picture first */
+        return x->num > y->num; /* P: newest picture first */
     /* B list 0: past pictures, nearest first, then future ones.  The first field
      * of the same frame can have the same count and is past. */
     fx = mode == 1u ? x->key <= cur : x->key > cur;
@@ -268,9 +310,10 @@ static u32 split_fields(u32 l, u32 frames)
         for (;;) {
             u32 part = turn ? 3u - pic.part : pic.part;
 
-            while (at[turn] < frames && (refs[from[at[turn]]].lt != lt || !(refs[from[at[turn]]].used & part)))
+            while (at[turn] < frames &&
+                   (refs[from[at[turn]]].lt != lt || !(refs[from[at[turn]]].used & part)))
                 at[turn]++;
-            if (at[turn] == frames) {   /* only the other parity is left */
+            if (at[turn] == frames) { /* only the other parity is left */
                 turn ^= 1u;
                 part = 3u - part;
                 for (i = at[turn]; i < frames && n < 32u; i++) {
@@ -309,7 +352,7 @@ static void init_list(u32 l, u32 mode, int cur)
             if (list[0][i] != list[1][i])
                 break;
         }
-        if (i == n) {              /* identical lists: swap the first two */
+        if (i == n) { /* identical lists: swap the first two */
             v = list[1][0];
             list[1][0] = list[1][1];
             list[1][1] = v;
@@ -384,7 +427,9 @@ static volatile u32 field_slots;
 
 static void load_field_slots(void)
 {
-    field_slots = job.session.lo | job.session.hi ? MEM32(map_data(job.session.lo, job.session.hi) + FIELD_SLOTS) : 0u;
+    field_slots = job.session.lo | job.session.hi
+                      ? MEM32(map_data(job.session.lo, job.session.hi) + FIELD_SLOTS)
+                      : 0u;
 }
 
 static void save_field_slots(void)
@@ -393,14 +438,17 @@ static void save_field_slots(void)
 
     if (!(job.session.lo | job.session.hi))
         return;
-    MEM32(map_data(job.session.lo, job.session.hi) + FIELD_SLOTS) = pic.part ? field_slots | bit : field_slots & ~bit;
+    MEM32(map_data(job.session.lo, job.session.hi) + FIELD_SLOTS) =
+        pic.part ? field_slots | bit : field_slots & ~bit;
     flush_data();
 }
 
 /* Direct blocks take the motion of the first picture in list 1.  It is stored
  * in groups of 4 rows, and the bottom field comes behind the top field.  The
  * picture can be a frame when we decode a field, and the other way round. */
-static volatile struct { u32 group, at, next, source, kind; } motion;
+static volatile struct {
+    u32 group, at, next, source, kind;
+} motion;
 
 /* The engine ignores the low 8 bits of the address of a field, so the bottom field
  * may start a few macroblocks later than the top field ends. */
@@ -418,7 +466,7 @@ static void find_motion(u32 first, u32 mx, u32 my, u32 mbw, u32 bottom_mb, int p
 
     if (pic.part && r->slot == job.avc[AVC_CUR_SLOT])
         fields = 1;
-    if (pic.part && !fields) {                          /* field, from a frame */
+    if (pic.part && !fields) { /* field, from a frame */
         row = 2u * my;
         motion.group = (row & ~3u) * mbw;
         if (job.avc[AVC_SPS] & SPS_MBAFF) {
@@ -434,11 +482,11 @@ static void find_motion(u32 first, u32 mx, u32 my, u32 mbw, u32 bottom_mb, int p
         }
         return;
     }
-    if (pic.part) {                                     /* field, from a field */
+    if (pic.part) { /* field, from a field */
         start = part == BOTTOM ? bottom_mb : 0u;
         motion.source = 0x20u | (part & 2u);
         motion.kind = part;
-    } else if (fields) {                                /* frame, from the field that is nearer in time */
+    } else if (fields) { /* frame, from the field that is nearer in time */
         int top = (int)r->poc - poc, bottom = (int)r->poc2 - poc;
 
         row >>= 1;
@@ -459,7 +507,10 @@ static void find_motion(u32 first, u32 mx, u32 my, u32 mbw, u32 bottom_mb, int p
 }
 
 /* Bit 7 marks a long-term picture: direct blocks do not scale the motion to it (8.4.1.2.3). */
-static u32 entry_word(u32 l, u32 i) { return entry(l, i)->slot | (list[l][i] >> 8 << 5) | (entry(l, i)->lt << 7); }
+static u32 entry_word(u32 l, u32 i)
+{
+    return entry(l, i)->slot | (list[l][i] >> 8 << 5) | (entry(l, i)->lt << 7);
+}
 
 static u32 poc_word(u32 poc) { return ((poc + 1u) & 0x7fffffffu) | 0x80000000u; }
 
@@ -554,17 +605,19 @@ static u32 decode_slice(u32 index, u32 next, u32 *spatial, u32 *lost)
     u32 stride = job.dpb_pitch, fsize = stride * h * 3u / 2u, cur = job.avc[AVC_CUR_SLOT];
     /* Motion data per macroblock, kept for later B pictures.  Baseline has
      * none; from level 3.1 on the stream may not use small partitions. */
-    u32 mvsize = job.avc[AVC_PROFILE] == 0u ? 0u : (mbs * (job.avc[AVC_LEVEL] >= 31u ? 128u : 192u) + 255u) & ~255u;
+    u32 mvsize = job.avc[AVC_PROFILE] == 0u
+                     ? 0u
+                     : (mbs * (job.avc[AVC_LEVEL] >= 31u ? 128u : 192u) + 255u) & ~255u;
     u32 max_fn = 1u << (avc8(AVC_LOG2_FN) + 4u);
     u32 mvunit = job.avc[AVC_LEVEL] >= 31u ? 64u : 128u;
     u32 bottom_mb = bottom_start(mbs >> 1, mvunit);
-    u32 direct_8x8 = sps & SPS_DIRECT_8X8;  /* direct blocks take motion from corners */
+    u32 direct_8x8 = sps & SPS_DIRECT_8X8; /* direct blocks take motion from corners */
     u32 cabac = (pps >> 8) & 1u, wp = (pps >> 6) & 1u, wb = (pps >> 4) & 3u;
     u32 nal = 0, first, type, idr, i, k, l, lists, idc = 0, qp, dbk = 0, denom = 0;
     u32 mode, explicit_w, implicit_w, mx, my, end;
     int alpha = 0, beta = 0, poc = (int)job.avc[AVC_POC];
 
-    for (k = 0; k < 64u; k++) {              /* skip what is no slice */
+    for (k = 0; k < 64u; k++) { /* skip what is no slice */
         if (!wait_set(VCN_READER_STATUS, READER_READY))
             return 0xffffffffu;
         for (i = 0; vcpu_port(PORT_NAL_READY, 0u) == 0u; i++) {
@@ -585,7 +638,7 @@ static u32 decode_slice(u32 index, u32 next, u32 *spatial, u32 *lost)
     type = ue();
     if (type >= 5u)
         type -= 5u;
-    (void)ue();                              /* pps id */
+    (void)ue(); /* pps id */
     if (first >= mbs || type > 2u)
         return 0xffffffffu;
     if (index == 0u) {
@@ -597,9 +650,9 @@ static u32 decode_slice(u32 index, u32 next, u32 *spatial, u32 *lost)
         wr(VCN_MV_BLOCKS, mbs);
         wr(VCN_INTER_PITCH, (h << 16) | stride);
         wr(VCN_H264_PICTURE, (mbw << 8) | cabac);
-        wr(VCN_INTRA_MODE, (pps >> 2) & 1u);        /* constrained intra prediction */
+        wr(VCN_INTRA_MODE, (pps >> 2) & 1u); /* constrained intra prediction */
     }
-    (void)u(avc8(AVC_LOG2_FN) + 4u);                 /* frame_num */
+    (void)u(avc8(AVC_LOG2_FN) + 4u); /* frame_num */
     pic.part = FRAME;
     if (!(sps & SPS_FRAMES_ONLY) && u(1u))
         pic.part = u(1u) ? BOTTOM : TOP;
@@ -610,9 +663,9 @@ static u32 decode_slice(u32 index, u32 next, u32 *spatial, u32 *lost)
         wr(VCN_DEBLOCK_BLOCKS, 0x200000u | ((mbh - 1u) << 12) | ((mbw - 1u) << 4));
     }
     pic.mbs = mbs;
-    if (pic.mbaff)                           /* the header counts pairs of macroblocks */
+    if (pic.mbaff) /* the header counts pairs of macroblocks */
         first <<= 1;
-    if (first >= mbs || first < next)        /* no arbitrary order */
+    if (first >= mbs || first < next) /* no arbitrary order */
         return 0xffffffffu;
     if (first != next)
         *lost = 1u;
@@ -632,7 +685,7 @@ static u32 decode_slice(u32 index, u32 next, u32 *spatial, u32 *lost)
             (void)se();
     }
     if (pps & 2u)
-        (void)ue();                          /* redundant_pic_cnt */
+        (void)ue(); /* redundant_pic_cnt */
     lists = type == 0u ? 1u : type == 1u ? 2u : 0u;
     if (type == 1u)
         *spatial = u(1u);
@@ -658,7 +711,7 @@ static u32 decode_slice(u32 index, u32 next, u32 *spatial, u32 *lost)
         denom = read_weights(lists);
     else if (implicit_w)
         denom = (5u << 1) | (5u << 4);
-    if (nal & 0x60u) {                          /* dec_ref_pic_marking */
+    if (nal & 0x60u) { /* dec_ref_pic_marking */
         if (idr) {
             (void)u(1u);
             (void)u(1u);
@@ -705,10 +758,11 @@ static u32 decode_slice(u32 index, u32 next, u32 *spatial, u32 *lost)
         wr(MDM_DMA_CMD, 0x00009326u);
         wr(VCN_DEBLOCK_SIZE, 0u);
         wr(VCN_PARSER_CTRL, 0x00ff400bu);
-        wr(VCN_DPB_LUMA_OFFSET, cur * fsize);            /* picture in the DPB */
+        wr(VCN_DPB_LUMA_OFFSET, cur * fsize); /* picture in the DPB */
         wr(VCN_DPB_CHROMA_OFFSET, cur * fsize + stride * h);
         wr(VCN_DPB_PITCH, (((stride >> 1) - 1u) << 16) | (stride - 1u));
-        wr(VCN_INTER_SIZE, (direct_8x8 ? 0x50000000u : 0x10000000u) | ((sps & SPS_FRAMES_ONLY) ? 0x20000000u : 0u) | (mbh << 17) | w);
+        wr(VCN_INTER_SIZE, (direct_8x8 ? 0x50000000u : 0x10000000u) |
+                               ((sps & SPS_FRAMES_ONLY) ? 0x20000000u : 0u) | (mbh << 17) | w);
     }
     if (index != 0u && !units_idle())
         return 0xffffffffu;
@@ -723,7 +777,7 @@ static u32 decode_slice(u32 index, u32 next, u32 *spatial, u32 *lost)
         wr(VCN_REF_TABLE_INDEX, 0u);
         for (i = 0; i <= last_slot || i <= avc8(AVC_NUM_REFS); i++)
             wr(VCN_REF_TABLE_DATA, i * fsize);
-        for (l = 0; l < lists; l++) {           /* list entry -> picture */
+        for (l = 0; l < lists; l++) { /* list entry -> picture */
             for (i = 0; i < list_len[l]; i += 2u) {
                 u32 a = entry_word(l, i), b = i + 1u < list_len[l] ? entry_word(l, i + 1u) : 0u;
 
@@ -751,18 +805,23 @@ static u32 decode_slice(u32 index, u32 next, u32 *spatial, u32 *lost)
     if (type == 1u)
         wr(VCN_MV_COL_BLOCK, (motion.next << 14) | motion.at);
     wr(VCN_DEBLOCK_SLICE, type | (pic.part << 3) | (pic.mbaff ? 0x40u : 0u));
-    wr(VCN_H264_SLICE, (index << 16) | (qp << 8) | 0x40u | (idc << 4) | (pic.mbaff ? 8u : 0u) | type);
+    wr(VCN_H264_SLICE,
+       (index << 16) | (qp << 8) | 0x40u | (idc << 4) | (pic.mbaff ? 8u : 0u) | type);
     wr(VCN_RESIDUAL_SLICE, pic.mbaff ? 1u : 0u);
     (void)vcpu_port(PORT_SLICE_START(mx, my), 0u);
     if (!units_idle())
         return 0xffffffffu;
-    wr(VCN_H264_PPS, 0x00bf4000u | (direct_8x8 << 1) | (entropy_mode() << 24) | ((avc8(AVC_CB_QP) & 31u) << 3) |
-                   ((avc8(AVC_CR_QP) & 31u) << 8) | ((pps & 1u) ? 0x2001u : 0u) | (pic.part ? 4u : 0u));
-    wr(VCN_H264_DEBLOCK, (dbk << 30) | (((u32)(beta * 2) & 31u) << 25) | (((u32)(alpha * 2) & 31u) << 21));
-    wr(VCN_H264_SLICE_QP, 0x40000u | (qp << 12) | list_len[0] | (type == 1u ? list_len[1] << 6 : 0u));
+    wr(VCN_H264_PPS, 0x00bf4000u | (direct_8x8 << 1) | (entropy_mode() << 24) |
+                         ((avc8(AVC_CB_QP) & 31u) << 3) | ((avc8(AVC_CR_QP) & 31u) << 8) |
+                         ((pps & 1u) ? 0x2001u : 0u) | (pic.part ? 4u : 0u));
+    wr(VCN_H264_DEBLOCK,
+       (dbk << 30) | (((u32)(beta * 2) & 31u) << 25) | (((u32)(alpha * 2) & 31u) << 21));
+    wr(VCN_H264_SLICE_QP,
+       0x40000u | (qp << 12) | list_len[0] | (type == 1u ? list_len[1] << 6 : 0u));
     wr(VCN_INTER_LISTS, mode);
     if (index == 0u) {
-        wr(VCN_MOTION_WRITE_OFFSET, cur * mvsize + (pic.part == BOTTOM && mvsize ? bottom_mb * mvunit : 0u));
+        wr(VCN_MOTION_WRITE_OFFSET,
+           cur * mvsize + (pic.part == BOTTOM && mvsize ? bottom_mb * mvunit : 0u));
         wr(VCN_UNKNOWN_512, 0u);
         wr(VCN_MOTION_WRITE_ROW, 0x7ffu);
         wr(VCN_MOTION_READ_ROW, 0xffu);
@@ -785,7 +844,8 @@ static u32 decode_slice(u32 index, u32 next, u32 *spatial, u32 *lost)
                 wr(VCN_REF_TABLE_INDEX, 0x40u);
         }
     }
-    wr(VCN_INTER_MODE, denom | ((wb == 2u ? 2u : 0u) << 7) | (*spatial << 9) | (pic.mbaff ? 1u : 0u));
+    wr(VCN_INTER_MODE,
+       denom | ((wb == 2u ? 2u : 0u) << 7) | (*spatial << 9) | (pic.mbaff ? 1u : 0u));
     wr(VCN_CUR_POC0, poc_word(job.avc[AVC_POC]));
     wr(VCN_CUR_POC1, poc_word(job.avc[AVC_POC + 1u]));
     if (type == 1u) {
@@ -795,12 +855,16 @@ static u32 decode_slice(u32 index, u32 next, u32 *spatial, u32 *lost)
     }
     if (index == 0u) {
         u32 v = CODEC_H264 | (entropy_mode() << 10);
-        (void)wait_clear(MDM_DMA_STATUS);           /* scaling lists are in the engine */
+        (void)wait_clear(MDM_DMA_STATUS); /* scaling lists are in the engine */
         wr(VCN_RESIDUAL_CTRL, v | 0x200u);
-        (void)wait_set(VCN_RESIDUAL_STATUS, 0x800u);     /* and in use */
+        (void)wait_set(VCN_RESIDUAL_STATUS, 0x800u); /* and in use */
         wr(VCN_RESIDUAL_CTRL, v);
     }
-    vcpu_select(PORT_SLICE_WAIT((type == 0u ? 2u : type == 1u ? 4u : 0u) | (pic.mbaff ? 1u : 0u), slice_tag));
+    vcpu_select(PORT_SLICE_WAIT((type == 0u   ? 2u
+                                 : type == 1u ? 4u
+                                              : 0u) |
+                                    (pic.mbaff ? 1u : 0u),
+                                slice_tag));
     if (!slice_ends())
         return 0xffffffffu;
     end = vcpu_result();
@@ -828,9 +892,9 @@ int h264_decode(void)
         avc8(AVC_CHROMA) != 1u || avc8(AVC_DEPTH_Y) || avc8(AVC_DEPTH_C) || avc8(AVC_FMO) ||
         avc8(AVC_LOG2_FN) > 12u || avc8(AVC_NUM_REFS) > 16u || avc8(AVC_LOG2_POC) > 12u ||
         (!(job.avc[AVC_SPS] & SPS_FRAMES_ONLY) && (job.height & 31u)))
-        return 0;                               /* 4:2:2, 10 bit, FMO */
+        return 0; /* 4:2:2, 10 bit, FMO */
     if (job.dpb_pitch < job.width || !layout_supported(0))
-        return 0;                               /* surface layout not tested */
+        return 0; /* surface layout not tested */
     max_fn = 1u << (avc8(AVC_LOG2_FN) + 4u);
     load_refs(max_fn);
     frame = job.dpb_pitch * job.height * 3u / 2u;
@@ -848,7 +912,7 @@ int h264_decode(void)
     pic.mbs = mbs;
     for (index = 0; index < mbs && next < pic.mbs; index++)
         next = decode_slice(index, next, &spatial, &lost);
-    if (next == pic.mbs && !units_idle())   /* the last macroblocks are still under way */
+    if (next == pic.mbs && !units_idle()) /* the last macroblocks are still under way */
         lost = 1;
     end_picture();
     if (!(job.avc[AVC_SPS] & SPS_FRAMES_ONLY))

@@ -6,40 +6,62 @@
 /* The driver writes to registers by their number in its own part of the space (the
  * *_INTERNAL_OFFSET of vcn_v2_0.c). */
 enum {
-    DRV_RBC_IB_VMID = 0x1e1, DRV_RBC_IB_SIZE = 0x1e2, DRV_CONTEXT_ID = 0x1fd, DRV_GPCOM_VCPU_CMD = 0x503,
-    DRV_GPCOM_VCPU_DATA0 = 0x504, DRV_GPCOM_VCPU_DATA1 = 0x505, DRV_ENGINE_CNTL = 0x506, DRV_GP_SCRATCH8 = 0x54a,
-    DRV_GP_SCRATCH10 = 0x54c, DRV_RBC_IB_BAR_HIGH = 0x5a6, DRV_RBC_IB_BAR_LOW = 0x5a7, DRV_SCRATCH9 = 0xc01d,
+    DRV_RBC_IB_VMID = 0x1e1,
+    DRV_RBC_IB_SIZE = 0x1e2,
+    DRV_CONTEXT_ID = 0x1fd,
+    DRV_GPCOM_VCPU_CMD = 0x503,
+    DRV_GPCOM_VCPU_DATA0 = 0x504,
+    DRV_GPCOM_VCPU_DATA1 = 0x505,
+    DRV_ENGINE_CNTL = 0x506,
+    DRV_GP_SCRATCH8 = 0x54a,
+    DRV_GP_SCRATCH10 = 0x54c,
+    DRV_RBC_IB_BAR_HIGH = 0x5a6,
+    DRV_RBC_IB_BAR_LOW = 0x5a7,
+    DRV_SCRATCH9 = 0xc01d,
 };
 
 /* Commands of the decode ring: from the kernel (bit 31), and from Mesa as RDECODE_CMD_*. */
-#define KMD_CMD         0x80000000u
+#define KMD_CMD 0x80000000u
 enum { KMD_FENCE = 0, KMD_TRAP = 1, KMD_WRITE_REG = 4, KMD_REG_READ_COND_WAIT = 6 };
 enum {
-    CMD_MSG_BUFFER = 0, CMD_DPB_BUFFER = 1, CMD_DECODING_TARGET_BUFFER = 2, CMD_FEEDBACK_BUFFER = 3,
-    CMD_PROB_TBL_BUFFER = 4, CMD_SESSION_CONTEXT_BUFFER = 5, CMD_BITSTREAM_BUFFER = 0x100,
-    CMD_IT_SCALING_TABLE_BUFFER = 0x204, CMD_CONTEXT_BUFFER = 0x206, CMD_WRITE_MEMORY = 0x800,
+    CMD_MSG_BUFFER = 0,
+    CMD_DPB_BUFFER = 1,
+    CMD_DECODING_TARGET_BUFFER = 2,
+    CMD_FEEDBACK_BUFFER = 3,
+    CMD_PROB_TBL_BUFFER = 4,
+    CMD_SESSION_CONTEXT_BUFFER = 5,
+    CMD_BITSTREAM_BUFFER = 0x100,
+    CMD_IT_SCALING_TABLE_BUFFER = 0x204,
+    CMD_CONTEXT_BUFFER = 0x206,
+    CMD_WRITE_MEMORY = 0x800,
 };
 /* VCN_ENC_CMD_* of the encode rings. */
-enum { ENC_CMD_IB = 2, ENC_CMD_FENCE = 3, ENC_CMD_TRAP = 4, ENC_CMD_REG_WRITE = 11, ENC_CMD_REG_WAIT = 12 };
+enum {
+    ENC_CMD_IB = 2,
+    ENC_CMD_FENCE = 3,
+    ENC_CMD_TRAP = 4,
+    ENC_CMD_REG_WRITE = 11,
+    ENC_CMD_REG_WAIT = 12
+};
 /* RDECODE_CODEC_* */
 enum { JOB_H264 = 7, JOB_HEVC = 0x10, JOB_VP9 = 0x11 };
 
 /* 16 KB cache windows at 0x60000000 + n * 16 MB.  The driver owns 0 to 2. */
 enum { WIN_RING = 3, WIN_IB = 4, WIN_DATA = 5 };
-#define WIN_BYTES        0x4000u
+#define WIN_BYTES     0x4000u
 
-#define SHARED_MEM       0x88000000u    /* struct amdgpu_fw_shared */
-#define SHARED_QUEUES    57u            /* one mode byte per ring */
-#define QUEUE_RESET      1u
-#define FENCE_WINDOW     0xc9000000u
+#define SHARED_MEM    0x88000000u /* struct amdgpu_fw_shared */
+#define SHARED_QUEUES 57u         /* one mode byte per ring */
+#define QUEUE_RESET   1u
+#define FENCE_WINDOW  0xc9000000u
 
 /* System registers are reached through an index and a data port. */
 #define SOC_INDEX        0x9ff4fffcu
 #define SOC_DATA         0x9ff40000u
 #define SOC_FLUSH        0x3fbcu
-#define SOC_MEMORY_SLEEP 0x68e04u       /* PCTL_MMHUB_DEEPSLEEP */
+#define SOC_MEMORY_SLEEP 0x68e04u /* PCTL_MMHUB_DEEPSLEEP */
 
-#define TIMEOUT          400000u         /* polls, about 20 ms */
+#define TIMEOUT          400000u /* polls, about 20 ms */
 
 volatile struct job job;
 
@@ -78,7 +100,8 @@ static u32 map(u32 win, u32 vmid, u32 lo, u32 hi)
 
     dcache_flush(cpu);
     memw();
-    wr(UVD_LMI_VCPU_CACHE_VMIDS_MULTI, (rd(UVD_LMI_VCPU_CACHE_VMIDS_MULTI) & ~(15u << shift)) | ((vmid & 15u) << shift));
+    wr(UVD_LMI_VCPU_CACHE_VMIDS_MULTI,
+       (rd(UVD_LMI_VCPU_CACHE_VMIDS_MULTI) & ~(15u << shift)) | ((vmid & 15u) << shift));
     wr(bar, lo & ~255u);
     wr(bar + 1u, hi);
     for (n = 0; n < TIMEOUT; n++) {
@@ -86,8 +109,8 @@ static u32 map(u32 win, u32 vmid, u32 lo, u32 hi)
             break;
     }
     if (n == TIMEOUT)
-        engine_stuck();                 /* rather than write to the old address */
-    return cpu + (lo & 252u);           /* an unaligned access would stop the processor */
+        engine_stuck();       /* rather than write to the old address */
+    return cpu + (lo & 252u); /* an unaligned access would stop the processor */
 }
 
 u32 map_encoder_ib(u32 vmid, u32 lo, u32 hi) { return map(WIN_IB, vmid, lo, hi); }
@@ -120,7 +143,7 @@ static void soc_wait(u32 reg, u32 mask, u32 value)
         if ((MEM32(SOC_DATA) & mask) == (value & mask))
             return;
     }
-    engine_stuck();                     /* the page tables may be old */
+    engine_stuck(); /* the page tables may be old */
 }
 
 /* Fence addresses belong to VMID 0.  The value must be in memory before the
@@ -132,7 +155,8 @@ static void write_fence(u32 lo, u32 hi, u32 value)
     wr(UVD_LMI_VCPU_NC1_64BIT_BAR_LOW, lo & ~255u);
     wr(UVD_LMI_VCPU_NC1_64BIT_BAR_HIGH, hi);
     for (n = 0; n < TIMEOUT; n++) {
-        if (rd(UVD_LMI_VCPU_NC1_64BIT_BAR_LOW) == (lo & ~255u) && same_high(rd(UVD_LMI_VCPU_NC1_64BIT_BAR_HIGH), hi))
+        if (rd(UVD_LMI_VCPU_NC1_64BIT_BAR_LOW) == (lo & ~255u) &&
+            same_high(rd(UVD_LMI_VCPU_NC1_64BIT_BAR_HIGH), hi))
             break;
     }
     if (n == TIMEOUT)
@@ -140,7 +164,7 @@ static void write_fence(u32 lo, u32 hi, u32 value)
     MEM32(FENCE_WINDOW + (lo & 252u)) = value;
     memw();
     if (!wait_set(UVD_LMI_STATUS, LMI_UMC_WRITE_CLEAN))
-        engine_stuck();                 /* no interrupt before the value is in memory */
+        engine_stuck(); /* no interrupt before the value is in memory */
     soc_write(SOC_FLUSH, 1u);
 }
 
@@ -210,7 +234,7 @@ static void read_message(u32 lo, u32 hi)
     job.ready = 0;
     if (type == MSG_CREATE) {
         job.fresh = 1;
-        if (job.session.lo | job.session.hi) {          /* forget what an older session left */
+        if (job.session.lo | job.session.hi) { /* forget what an older session left */
             MEM32(map_data(job.session.lo, job.session.hi)) = 0;
             flush_data();
         }
@@ -293,49 +317,46 @@ static void dec_command(u32 word)
 
     switch (word) {
     /* from the kernel */
-    case KMD_CMD | (KMD_FENCE << 1):
-        write_fence(a, b, dec.fence_value);
-        break;
+    case KMD_CMD | (KMD_FENCE << 1): write_fence(a, b, dec.fence_value); break;
     case KMD_CMD | (KMD_TRAP << 1):
         wr(UVD_GPCOM_SYS_DATA0, a);
         wr(UVD_GPCOM_SYS_DATA1, b);
         wr(UVD_GPCOM_SYS_CMD, 0);
         break;
-    case KMD_CMD | (KMD_WRITE_REG << 1):
-        soc_write(a, b);
-        break;
-    case KMD_CMD | (KMD_REG_READ_COND_WAIT << 1):
-        soc_wait(a, dec.mask, b);
-        break;
+    case KMD_CMD | (KMD_WRITE_REG << 1): soc_write(a, b); break;
+    case KMD_CMD | (KMD_REG_READ_COND_WAIT << 1): soc_wait(a, dec.mask, b); break;
     /* from Mesa */
-    case CMD_MSG_BUFFER << 1:
-        read_message(a, b);
-        break;
+    case CMD_MSG_BUFFER << 1: read_message(a, b); break;
     case CMD_DPB_BUFFER << 1:
-        job.dpb.lo = a; job.dpb.hi = b;
+        job.dpb.lo = a;
+        job.dpb.hi = b;
         break;
     case CMD_DECODING_TARGET_BUFFER << 1:
-        job.target.lo = a; job.target.hi = b;
+        job.target.lo = a;
+        job.target.hi = b;
         break;
     case CMD_FEEDBACK_BUFFER << 1:
-        job.feedback.lo = a; job.feedback.hi = b;
+        job.feedback.lo = a;
+        job.feedback.hi = b;
         break;
     case CMD_BITSTREAM_BUFFER << 1:
-        job.bs.lo = a; job.bs.hi = b;
+        job.bs.lo = a;
+        job.bs.hi = b;
         break;
     case CMD_SESSION_CONTEXT_BUFFER << 1:
-        job.session.lo = a; job.session.hi = b;
+        job.session.lo = a;
+        job.session.hi = b;
         break;
     case CMD_PROB_TBL_BUFFER << 1:
     case CMD_IT_SCALING_TABLE_BUFFER << 1:
-        job.scaling.lo = a; job.scaling.hi = b;
+        job.scaling.lo = a;
+        job.scaling.hi = b;
         break;
     case CMD_CONTEXT_BUFFER << 1:
-        job.ctx.lo = a; job.ctx.hi = b;
+        job.ctx.lo = a;
+        job.ctx.hi = b;
         break;
-    case CMD_WRITE_MEMORY << 1:
-        write_memory(a, b, dec.data2);
-        break;
+    case CMD_WRITE_MEMORY << 1: write_memory(a, b, dec.data2); break;
     }
 }
 
@@ -394,9 +415,7 @@ static void dec_pair(u32 reg, u32 value)
         if (value & 1u)
             run_job();
         break;
-    case DRV_SCRATCH9:                  /* the driver's ring test */
-        wr(UVD_SCRATCH9, value);
-        break;
+    case DRV_SCRATCH9: /* the driver's ring test */ wr(UVD_SCRATCH9, value); break;
     }
 }
 
@@ -422,7 +441,8 @@ static void poll_decode(void)
         return;
     at = rd(UVD_RBC_RB_RPTR) & mask;
     end = rd(UVD_RBC_RB_WPTR) & mask & ~1u;
-    ring = map(WIN_RING, rd(UVD_LMI_RBC_RB_VMID), rd(UVD_LMI_RBC_RB_64BIT_BAR_LOW), rd(UVD_LMI_RBC_RB_64BIT_BAR_HIGH));
+    ring = map(WIN_RING, rd(UVD_LMI_RBC_RB_VMID), rd(UVD_LMI_RBC_RB_64BIT_BAR_LOW),
+               rd(UVD_LMI_RBC_RB_64BIT_BAR_HIGH));
     begin_work(STATUS_DECODE);
     while (at != end) {
         dec_pair(MEM32(ring + at * 4u), MEM32(ring + at * 4u + 4u));
@@ -435,7 +455,7 @@ static void poll_decode(void)
 /* The encoder uses other memory clients than the decoder. */
 void set_job_memory(u32 vmid)
 {
-    job.vmid = vmid;                    /* for map_data */
+    job.vmid = vmid; /* for map_data */
     ctx_wr(ixUVD_LMI_VMID_INTERNAL, vmid * 0x111100u);
     ctx_wr(ixUVD_LMI_VMID_INTERNAL2, vmid * 0x1111111u);
     ctx_wr(ixUVD_LMI_VMID_INTERNAL3, vmid * 0x11111u);
@@ -443,7 +463,9 @@ void set_job_memory(u32 vmid)
 }
 
 /* Encode rings. */
-struct enc_ring { u32 base_lo, base_hi, size, rptr, wptr, queue, irq; };
+struct enc_ring {
+    u32 base_lo, base_hi, size, rptr, wptr, queue, irq;
+};
 
 static u32 enc_ring_base, enc_ring_mask, enc_ring_at;
 
@@ -470,14 +492,18 @@ static void poll_encode(const struct enc_ring *r)
     begin_work(STATUS_ENCODE);
     while (enc_ring_at != end) {
         switch (enc_next()) {
-        case ENC_CMD_IB:                /* vmid, address, size */
-            a = enc_next(); b = enc_next(); c = enc_next();
+        case ENC_CMD_IB: /* vmid, address, size */
+            a = enc_next();
+            b = enc_next();
+            c = enc_next();
             power(POWER_ENCODE, 1u);
             encode_ib(a & 15u, b, c, enc_next());
             power(POWER_NONE, 0x1ffu);
             break;
         case ENC_CMD_FENCE:
-            a = enc_next(); b = enc_next(); c = enc_next();
+            a = enc_next();
+            b = enc_next();
+            c = enc_next();
             write_fence(a, b, c);
             break;
         case ENC_CMD_TRAP:
@@ -487,11 +513,14 @@ static void poll_encode(const struct enc_ring *r)
             (void)rd(UVD_CXW_WR);
             break;
         case ENC_CMD_REG_WRITE:
-            a = enc_next(); b = enc_next();
+            a = enc_next();
+            b = enc_next();
             soc_write(a, b);
             break;
         case ENC_CMD_REG_WAIT:
-            a = enc_next(); b = enc_next(); c = enc_next();
+            a = enc_next();
+            b = enc_next();
+            c = enc_next();
             soc_wait(a, b, c);
             break;
         }
@@ -511,11 +540,11 @@ void fw_main(void)
 
     dec.mask = 0xffffffffu;
     job.fresh = 1;
-    ctx_wr(ixUVD_LMI_VMID_INTERNAL, 0);                   /* uncached windows use VMID 0 */
+    ctx_wr(ixUVD_LMI_VMID_INTERNAL, 0); /* uncached windows use VMID 0 */
     wr(UVD_VCPU_NONCACHE_OFFSET1, 0);
     wr(UVD_VCPU_NONCACHE_SIZE1, 0x1fffffu);
     power(POWER_NONE, 0x1ffu);
-    wr(UVD_STATUS, STATUS_READY);         /* tell the driver we are up */
+    wr(UVD_STATUS, STATUS_READY); /* tell the driver we are up */
     for (;;) {
         poll_decode();
         poll_encode(&general);

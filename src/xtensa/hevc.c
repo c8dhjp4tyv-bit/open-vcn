@@ -4,21 +4,92 @@
 #include "engine.h"
 
 /* Byte offsets in rvcn_dec_message_hevc_t. */
-enum { SPS_FLAGS = 0, PPS_FLAGS = 4, CHROMA = 8, DEPTH_Y = 9, DEPTH_C = 10, LOG2_POC = 11, DPB_M1 = 12,
-       MIN_CB = 13, DIFF_CB = 14, MIN_TB = 15, DIFF_TB = 16, DEPTH_INTER = 17, DEPTH_INTRA = 18, PCM_Y = 19, PCM_C = 20, PCM_MIN = 21, PCM_DIFF = 22,
-       EXTRA_BITS = 23, NUM_RPS = 24, NUM_LT = 25, CB_QP = 28, CR_QP = 29, BETA = 30, TC = 31, QP_DEPTH = 32,
-       L0 = 26, L1 = 27, TILE_COLS = 33, TILE_ROWS = 34, MERGE = 35, COL_WIDTH = 36, ROW_HEIGHT = 74, INIT_QP = 116, CUR_SLOT = 118, CUR_POC = 120, REF_SLOT = 124, REF_POC = 140,
-       BEFORE = 204, AFTER = 212, LT_CURR = 220, SCALING_DC = 228, NON_REF = 237, P010 = 238, MSB_ALIGNED = 239, TO_8_BIT = 240, RPS_BITS = 276 };
-enum { SPS_SCALING = 1, SPS_AMP = 2, SPS_SAO = 4, SPS_PCM = 8, SPS_PCM_NO_LF = 0x10, SPS_LONG_TERM = 0x20, SPS_TMVP = 0x40, SPS_SMOOTH = 0x80 };
-enum { PPS_DEPENDENT = 1, PPS_OUTPUT = 2, PPS_SIGN = 4, PPS_CABAC_INIT = 8, PPS_CIP = 0x10, PPS_TSKIP = 0x20, PPS_CU_QP = 0x40,
-       PPS_CHROMA_QP = 0x80, PPS_WP = 0x100, PPS_WB = 0x200, PPS_BYPASS = 0x400, PPS_TILES = 0x800, PPS_WPP = 0x1000, PPS_UNIFORM = 0x2000, PPS_LF_TILES = 0x4000, PPS_LF_SLICES = 0x8000,
-       PPS_DB_OVERRIDE = 0x10000, PPS_DB_OFF = 0x20000, PPS_LIST_MOD = 0x40000, PPS_EXTENSION = 0x80000 };
+enum {
+    SPS_FLAGS = 0,
+    PPS_FLAGS = 4,
+    CHROMA = 8,
+    DEPTH_Y = 9,
+    DEPTH_C = 10,
+    LOG2_POC = 11,
+    DPB_M1 = 12,
+    MIN_CB = 13,
+    DIFF_CB = 14,
+    MIN_TB = 15,
+    DIFF_TB = 16,
+    DEPTH_INTER = 17,
+    DEPTH_INTRA = 18,
+    PCM_Y = 19,
+    PCM_C = 20,
+    PCM_MIN = 21,
+    PCM_DIFF = 22,
+    EXTRA_BITS = 23,
+    NUM_RPS = 24,
+    NUM_LT = 25,
+    CB_QP = 28,
+    CR_QP = 29,
+    BETA = 30,
+    TC = 31,
+    QP_DEPTH = 32,
+    L0 = 26,
+    L1 = 27,
+    TILE_COLS = 33,
+    TILE_ROWS = 34,
+    MERGE = 35,
+    COL_WIDTH = 36,
+    ROW_HEIGHT = 74,
+    INIT_QP = 116,
+    CUR_SLOT = 118,
+    CUR_POC = 120,
+    REF_SLOT = 124,
+    REF_POC = 140,
+    BEFORE = 204,
+    AFTER = 212,
+    LT_CURR = 220,
+    SCALING_DC = 228,
+    NON_REF = 237,
+    P010 = 238,
+    MSB_ALIGNED = 239,
+    TO_8_BIT = 240,
+    RPS_BITS = 276
+};
+enum {
+    SPS_SCALING = 1,
+    SPS_AMP = 2,
+    SPS_SAO = 4,
+    SPS_PCM = 8,
+    SPS_PCM_NO_LF = 0x10,
+    SPS_LONG_TERM = 0x20,
+    SPS_TMVP = 0x40,
+    SPS_SMOOTH = 0x80
+};
+enum {
+    PPS_DEPENDENT = 1,
+    PPS_OUTPUT = 2,
+    PPS_SIGN = 4,
+    PPS_CABAC_INIT = 8,
+    PPS_CIP = 0x10,
+    PPS_TSKIP = 0x20,
+    PPS_CU_QP = 0x40,
+    PPS_CHROMA_QP = 0x80,
+    PPS_WP = 0x100,
+    PPS_WB = 0x200,
+    PPS_BYPASS = 0x400,
+    PPS_TILES = 0x800,
+    PPS_WPP = 0x1000,
+    PPS_UNIFORM = 0x2000,
+    PPS_LF_TILES = 0x4000,
+    PPS_LF_SLICES = 0x8000,
+    PPS_DB_OVERRIDE = 0x10000,
+    PPS_DB_OFF = 0x20000,
+    PPS_LIST_MOD = 0x40000,
+    PPS_EXTENSION = 0x80000
+};
 
-#define PORT_SLICE_START(n)     (((n) << 8) | 0xdu)
-#define PORT_SLICE_END          0xeu
-#define PORT_DATA_END           0xcu
+#define PORT_SLICE_START(n) (((n) << 8) | 0xdu)
+#define PORT_SLICE_END      0xeu
+#define PORT_DATA_END       0xcu
 /* What to do with the CABAC contexts. */
-#define PORT_CONTEXTS(what)     (((what) << 8) | 0xbu)
+#define PORT_CONTEXTS(what) (((what) << 8) | 0xbu)
 enum { SAVE_SEGMENT = 1, LOAD_SEGMENT = 2, NEW_CONTEXTS = 4, SAVE_ROW = 8, LOAD_ROW = 16 };
 
 enum { SLICE_B = 0, SLICE_P = 1, SLICE_I = 2 };
@@ -26,7 +97,13 @@ enum { SLICE_B = 0, SLICE_P = 1, SLICE_I = 2 };
 #define MOTION_ROW(cols, c) (((cols) * ((c) == 6u ? 128u : (c) == 5u ? 64u : 16u) + 255u) & ~255u)
 
 static u32 msg8(u32 n) { return (job.hevc[n >> 2] >> ((n & 3u) << 3)) & 255u; }
-static u32 bits_for(u32 n) { u32 b = 0; while ((1u << b) < n) b++; return b; }
+static u32 bits_for(u32 n)
+{
+    u32 b = 0;
+    while ((1u << b) < n)
+        b++;
+    return b;
+}
 
 /* A buffer: tag and start in one register, number of lines in another. */
 static u32 lines(u32 n) { return (n << 4) | 6u; }
@@ -51,8 +128,9 @@ static void setup_line_buffers(u32 cols, u32 log2ctb)
 {
     u32 k = 1u << (log2ctb - 4u), w = cols << log2ctb, real = job.width, at;
     /* above 4096 two buffers double and the last ones are not used */
-    u32 wide = real > 4096u, big = wide || job.height > 4096u, line = wide ? 0x2800u : real + real / 4u;
-    u32 t = msg8(MIN_TB), units = w / 2u >> t;       /* one entry per smallest transform block */
+    u32 wide = real > 4096u, big = wide || job.height > 4096u,
+        line = wide ? 0x2800u : real + real / 4u;
+    u32 t = msg8(MIN_TB), units = w / 2u >> t; /* one entry per smallest transform block */
 
     wr(VCN_BUFFER_CTRL, 2);
     wr(VCN_LINE_B(9), 0x830000u);
@@ -90,9 +168,10 @@ static void setup_line_buffers(u32 cols, u32 log2ctb)
         buffer(VCN_LINE_A(2), VCN_LINE_A_SIZE(2), 0x24, end + 0x90u, 0x90);
         buffer(VCN_LINE_A(3), VCN_LINE_A_SIZE(3), 0x22, end + 0x120u, 0x44);
         buffer(VCN_LINE_A(4), VCN_LINE_A_SIZE(4), 0x22, end + 0x164u, 0x44);
-        buffer(VCN_LINE_A(5), VCN_LINE_A_SIZE(5), job.height > 4096u ? 0x04 : 0x02, end + 0x1a8u, big ? 0x800 : 0x400);
+        buffer(VCN_LINE_A(5), VCN_LINE_A_SIZE(5), job.height > 4096u ? 0x04 : 0x02, end + 0x1a8u,
+               big ? 0x800 : 0x400);
         wr(VCN_BUFFER_CTRL, big ? 0x20002u : 2u);
-        wr(VCN_BUFFER_MAP_489, 0x14131210u);        /* order of the buffers ? */
+        wr(VCN_BUFFER_MAP_489, 0x14131210u); /* order of the buffers ? */
         wr(VCN_BUFFER_MAP_48A, 0x11310030u);
         wr(VCN_BUFFER_MAP_48B, 0x00161715u);
         wr(VCN_BUFFER_MAP_4C7, 0x3130u);
@@ -116,9 +195,9 @@ static void setup_line_buffers(u32 cols, u32 log2ctb)
 }
 
 /* Units that this codec needs. */
-#define CLOCKS (SUVD_SRE | SUVD_SIT | SUVD_SMP | SUVD_SCM | SUVD_SDB | SUVD_SRE_HEVC | \
-            SUVD_SIT_HEVC | SUVD_SCM_HEVC | SUVD_SDB_HEVC | SUVD_SCLR | SUVD_UVD_SC | \
-            SUVD_SIT_HEVC_DEC)
+#define CLOCKS                                                                                     \
+    (SUVD_SRE | SUVD_SIT | SUVD_SMP | SUVD_SCM | SUVD_SDB | SUVD_SRE_HEVC | SUVD_SIT_HEVC |        \
+     SUVD_SCM_HEVC | SUVD_SDB_HEVC | SUVD_SCLR | SUVD_UVD_SC | SUVD_SIT_HEVC_DEC)
 
 static void begin_picture(u32 deep)
 {
@@ -138,7 +217,7 @@ static void begin_picture(u32 deep)
     wr(VCN_RECON_FIELD, 0);
     wr(VCN_EVENT_ENABLE, EVENT_SLICE_DONE);
     wr(VCN_PARSER_CTRL, 0xff400cu);
-    if (deep) {                         /* 16-bit target */
+    if (deep) { /* 16-bit target */
         wr(VCN_RECON_LAYOUT, layout() | 0xc000000u);
         wr(VCN_SOURCE_LAYOUT, 0x10800f0u);
     }
@@ -149,7 +228,10 @@ static void begin_picture(u32 deep)
     start_reader();
 }
 
-struct header { u32 address, dependent, start, index, type, qp, sao, lf_across, cb, cr, tmvp, mvd_l1_zero, col_l1, col_ref, weighted, denom, merge, cabac_flip, no_deblock, beta, tc; };
+struct header {
+    u32 address, dependent, start, index, type, qp, sao, lf_across, cb, cr, tmvp, mvd_l1_zero,
+        col_l1, col_ref, weighted, denom, merge, cabac_flip, no_deblock, beta, tc;
+};
 
 /* Reference picture lists: indices into the picture table of the message. */
 static volatile u32 list[2][16];
@@ -157,7 +239,10 @@ static volatile u32 list_len[2];
 static volatile u32 weight[2][16][2];
 
 static int sign8(u32 v) { return (int)(v << 24) >> 24; }
-static u32 pack9(u32 y, u32 cb, u32 cr) { return (y & 0x1ffu) | ((cb & 0x1ffu) << 9) | ((cr & 0x1ffu) << 18); }
+static u32 pack9(u32 y, u32 cb, u32 cr)
+{
+    return (y & 0x1ffu) | ((cb & 0x1ffu) << 9) | ((cr & 0x1ffu) << 18);
+}
 
 /* RefPicListTemp0 and 1 (8.3.4): the three sets, repeated until full. */
 static u32 candidates(u32 l, volatile u32 *out)
@@ -333,11 +418,12 @@ static int skip_entry_points(u32 pps)
 /* slice_segment_header(); 0 if it needs something we lack. */
 static int read_header(struct header *h, u32 blocks)
 {
-    u32 pps = job.hevc[PPS_FLAGS / 4], sps = job.hevc[SPS_FLAGS / 4], nal, n, k, sao_y = 0, sao_c = 0;
+    u32 pps = job.hevc[PPS_FLAGS / 4], sps = job.hevc[SPS_FLAGS / 4], nal, n, k, sao_y = 0,
+        sao_c = 0;
 
     (void)u(1);
     nal = u(6);
-    if (nal > 31u)                      /* no slice */
+    if (nal > 31u) /* no slice */
         return SKIP;
     (void)u(6);
     (void)u(3);
@@ -479,9 +565,11 @@ static int find_tiles(u32 cols, u32 rows)
         return 0;
     col_at[0] = row_at[0] = 0;
     for (i = 1; i < tile_cols; i++)
-        col_at[i] = (pps & PPS_UNIFORM) ? i * cols / tile_cols : col_at[i - 1u] + msg16(COL_WIDTH + 2u * (i - 1u)) + 1u;
+        col_at[i] = (pps & PPS_UNIFORM) ? i * cols / tile_cols
+                                        : col_at[i - 1u] + msg16(COL_WIDTH + 2u * (i - 1u)) + 1u;
     for (i = 1; i < tile_rows; i++)
-        row_at[i] = (pps & PPS_UNIFORM) ? i * rows / tile_rows : row_at[i - 1u] + msg16(ROW_HEIGHT + 2u * (i - 1u)) + 1u;
+        row_at[i] = (pps & PPS_UNIFORM) ? i * rows / tile_rows
+                                        : row_at[i - 1u] + msg16(ROW_HEIGHT + 2u * (i - 1u)) + 1u;
     if (col_at[tile_cols - 1u] >= cols || row_at[tile_rows - 1u] >= rows)
         return 0;
     col_at[tile_cols] = cols;
@@ -490,7 +578,9 @@ static int find_tiles(u32 cols, u32 rows)
 }
 
 /* Sizes that follow from the picture and block size. */
-struct geometry { u32 log2ctb, cols, rows, depth, stride, height, luma, frame, row, motion, all, scratch; };
+struct geometry {
+    u32 log2ctb, cols, rows, depth, stride, height, luma, frame, row, motion, all, scratch;
+};
 
 static void find_geometry(struct geometry *g)
 {
@@ -541,7 +631,7 @@ static void setup_references(const struct header *h, const struct geometry *g)
             wr(VCN_REF_TABLE_DATA, weight[l][i][1]);
         }
     }
-    if (h->tmvp) {                      /* picture that lends its motion data */
+    if (h->tmvp) { /* picture that lends its motion data */
         col = list[h->col_l1][h->col_ref];
         wr(VCN_COL_POC0, (u32)poc_of(col));
         wr(VCN_MOTION_READ_OFFSET, slot_of(col) * g->motion);
@@ -578,7 +668,7 @@ static void load_scaling_lists(void)
     wr(VCN_SCALING_DC1, job.hevc[SCALING_DC / 4 + 1]);
     wr(VCN_INPUT_FORMAT, 0x11u);
     wr(MDM_DMA_CMD, 0x40000000u);
-    wr(MDM_DMA_CMD, 0x01007b01u);            /* 992 bytes */
+    wr(MDM_DMA_CMD, 0x01007b01u); /* 992 bytes */
     wr(MDM_DMA_CMD, 0x8011u);
     (void)wait_clear(MDM_DMA_STATUS);
     wr(VCN_RESIDUAL_CTRL, 0x200u | CODEC_HEVC);
@@ -591,7 +681,8 @@ static void setup_picture(const struct geometry *g)
     u32 pps = job.hevc[PPS_FLAGS / 4], sps = job.hevc[SPS_FLAGS / 4];
     u32 cur = msg8(CUR_SLOT), log2qg = c - msg8(QP_DEPTH);
     u32 max_tb = msg8(MIN_TB) + msg8(DIFF_TB) + 2u, i, x, y;
-    u32 t = msg8(MIN_TB), n = c - 2u - t;    /* log2 of the smallest transform blocks in a row of a CTB */
+    u32 t = msg8(MIN_TB),
+        n = c - 2u - t; /* log2 of the smallest transform blocks in a row of a CTB */
 
     wr(VCN_SAMPLE_FORMAT_3A9, 0x9023u);
     setup_line_buffers(cols, c);
@@ -603,17 +694,20 @@ static void setup_picture(const struct geometry *g)
         wr(VCN_TILE_DATA, (row_at[y] * 0x1010000u) | (col_at[x] * 0x101u));
         /* Motion vectors of the last picture are also taken from the column to
          * the right of the tile, if there is one. */
-        wr(VCN_TILE_DATA, ((row_at[y + 1u] - 1u) * 0x1010000u) | (col_at[x + 1u] - 1u) | ((x + 1u == tile_cols ? cols - 1u : col_at[x + 1u]) << 8));
+        wr(VCN_TILE_DATA, ((row_at[y + 1u] - 1u) * 0x1010000u) | (col_at[x + 1u] - 1u) |
+                              ((x + 1u == tile_cols ? cols - 1u : col_at[x + 1u]) << 8));
         if ((i & 3u) == 3u)
             wr(VCN_TILE_INDEX, 0x24u | (((i + 1u) >> 2) << 24));
     }
     wr(VCN_INTER_PITCH, (g->height << 16) | g->stride);
-    wr(VCN_RECON_LAYOUT, layout() | (g->depth ? 0xc000000u : 0u) | (msg8(NON_REF) ? 0x1000000u : 0u));
+    wr(VCN_RECON_LAYOUT,
+       layout() | (g->depth ? 0xc000000u : 0u) | (msg8(NON_REF) ? 0x1000000u : 0u));
     wr(VCN_SAMPLE_FORMAT_3A9, g->depth ? 0x480822u : 0x400822u);
     wr(VCN_DPB_LUMA_OFFSET, cur * g->frame);
     wr(VCN_DPB_CHROMA_OFFSET, cur * g->frame + g->luma);
     wr(VCN_DPB_PITCH, (((g->stride >> 1) - 1u) << 16) | (g->stride - 1u));
-    wr(VCN_INTRA_MODE, ((sps & SPS_SMOOTH) ? 0x100u : 0u) | (2u << c) | ((pps & PPS_CIP) ? 1u : 0u));
+    wr(VCN_INTRA_MODE,
+       ((sps & SPS_SMOOTH) ? 0x100u : 0u) | (2u << c) | ((pps & PPS_CIP) ? 1u : 0u));
     wr(VCN_RESIDUAL_SIZE, 0x20000000u | (ht << 16) | w);
     if (sps & SPS_SCALING)
         load_scaling_lists();
@@ -621,15 +715,23 @@ static void setup_picture(const struct geometry *g)
     wr(VCN_MV_TILES, ((tile_cols * tile_rows * 8u + n) << 2) | (c - 4u));
     wr(VCN_INTER_BLOCKS, ((((c - 4u) << 6) | (n << 3)) << 24) + ((ht >> 2) << 16) + w);
     wr(VCN_INTER_SIZE, ((ht >> 3) << 16) | w);
-    wr(VCN_HEVC_PPS, (c << 21) | ((pps & PPS_WPP) ? 0x20000u : 0u) | ((pps & PPS_BYPASS) ? 0x10000u : 0u) | ((log2qg - 2u - t) << 3) | ((pps & PPS_CU_QP) ? 4u : 0u) |
-               ((pps & PPS_TSKIP) ? 2u : 0u) | ((pps & PPS_SIGN) ? 1u : 0u));
+    wr(VCN_HEVC_PPS, (c << 21) | ((pps & PPS_WPP) ? 0x20000u : 0u) |
+                         ((pps & PPS_BYPASS) ? 0x10000u : 0u) | ((log2qg - 2u - t) << 3) |
+                         ((pps & PPS_CU_QP) ? 4u : 0u) | ((pps & PPS_TSKIP) ? 2u : 0u) |
+                         ((pps & PPS_SIGN) ? 1u : 0u));
     wr(VCN_PARSER_SIZE, (ht << 16) | w);
-    wr(VCN_HEVC_SPS, 0x100u | (g->depth * 0x11u) | ((msg8(DEPTH_INTER) + 1u) << 23) | ((msg8(DEPTH_INTRA) + 1u) << 20) | ((sps & SPS_AMP) ? 0x80000u : 0u) |
-               ((sps & SPS_PCM) ? 0x400u | (msg8(PCM_Y) << 11) | (msg8(PCM_C) << 15) : 0u));
-    wr(VCN_HEVC_BLOCK_SIZES, (0x10000u << (2u * n - 1u)) | (n << 12) | (t << 6) | ((max_tb - 2u) << 4) | (msg8(MIN_CB) << 2) | (c - 3u) |
-               ((sps & SPS_PCM) ? (msg8(PCM_MIN) << 10) | ((msg8(PCM_MIN) + msg8(PCM_DIFF)) << 8) : 0u));
+    wr(VCN_HEVC_SPS,
+       0x100u | (g->depth * 0x11u) | ((msg8(DEPTH_INTER) + 1u) << 23) |
+           ((msg8(DEPTH_INTRA) + 1u) << 20) | ((sps & SPS_AMP) ? 0x80000u : 0u) |
+           ((sps & SPS_PCM) ? 0x400u | (msg8(PCM_Y) << 11) | (msg8(PCM_C) << 15) : 0u));
+    wr(VCN_HEVC_BLOCK_SIZES,
+       (0x10000u << (2u * n - 1u)) | (n << 12) | (t << 6) | ((max_tb - 2u) << 4) |
+           (msg8(MIN_CB) << 2) | (c - 3u) |
+           ((sps & SPS_PCM) ? (msg8(PCM_MIN) << 10) | ((msg8(PCM_MIN) + msg8(PCM_DIFF)) << 8)
+                            : 0u));
     set_filter_size(w >> 3, ht >> 2);
-    wr(VCN_DEBLOCK_BLOCKS, ((n << 24) | ((c - 4u) << 22)) | ((rows - 1u) << 12) | ((cols - 1u) << 4));
+    wr(VCN_DEBLOCK_BLOCKS,
+       ((n << 24) | ((c - 4u) << 22)) | ((rows - 1u) << 12) | ((cols - 1u) << 4));
     wr(VCN_CTX_WRITE_SIZE, 0xbff07ffu);
     wr(VCN_CTX_READ_SIZE, 0xbff07ffu);
     wr(VCN_MOTION_WRITE_OFFSET, cur * g->motion);
@@ -643,11 +745,17 @@ static void setup_slice(const struct header *h, const struct geometry *g)
 
     if (!inter)
         list_len[0] = list_len[1] = 0;
-    wr(VCN_HEVC_DEBLOCK, (t << 21) | (h->sao << 24) | (h->lf_across << 20) | ((job.hevc[PPS_FLAGS / 4] & (PPS_TILES | PPS_LF_TILES)) == (PPS_TILES | PPS_LF_TILES) ? 0x80000u : 0u) |
-               ((h->tc & 15u) << 14) | ((h->beta & 15u) << 10) |
-               (h->no_deblock << 18) | ((sps & SPS_PCM_NO_LF) ? 0x800000u : 0u) | ((qp_cr & 31u) << 5) | (qp_cb & 31u));
-    wr(VCN_HEVC_SLICE, (h->lf_across << 17) | (h->merge << 14) | (h->cabac_flip << 13) | (h->mvd_l1_zero << 12) | (h->sao << 2) | h->type |
-               (inter ? (list_len[0] - 1u) << 4 : 0u) | (list_len[1] ? (list_len[1] - 1u) << 8 : 0u));
+    wr(VCN_HEVC_DEBLOCK,
+       (t << 21) | (h->sao << 24) | (h->lf_across << 20) |
+           ((job.hevc[PPS_FLAGS / 4] & (PPS_TILES | PPS_LF_TILES)) == (PPS_TILES | PPS_LF_TILES)
+                ? 0x80000u
+                : 0u) |
+           ((h->tc & 15u) << 14) | ((h->beta & 15u) << 10) | (h->no_deblock << 18) |
+           ((sps & SPS_PCM_NO_LF) ? 0x800000u : 0u) | ((qp_cr & 31u) << 5) | (qp_cb & 31u));
+    wr(VCN_HEVC_SLICE, (h->lf_across << 17) | (h->merge << 14) | (h->cabac_flip << 13) |
+                           (h->mvd_l1_zero << 12) | (h->sao << 2) | h->type |
+                           (inter ? (list_len[0] - 1u) << 4 : 0u) |
+                           (list_len[1] ? (list_len[1] - 1u) << 8 : 0u));
     wr(VCN_HEVC_SLICE_QP, h->qp);
     wr(VCN_CTX_WRITE_OFFSET0, g->scratch + 0x6000u);
     wr(VCN_CTX_READ_OFFSET0, g->scratch + 0x6000u);
@@ -657,9 +765,10 @@ static void setup_slice(const struct header *h, const struct geometry *g)
         setup_references(h, g);
     wr(VCN_MV_SLICE_START, ((h->address / g->cols) << 17) | ((h->address % g->cols) << 9));
     wr(VCN_MV_COL_SOURCE, (inter ? 0u : 0x20u) | (h->tmvp && inter ? 0xcu : 0x1eu));
-    wr(VCN_RESIDUAL_SLICE, ((1u << (2u * n + 8u)) + (((qp_cb + h->cb) & 31u) << 17)) | (((qp_cr + h->cr) & 31u) << 22) |
-               (n << 4) | (h->type << 1));
-    pred = (g->depth * 0x5000000u) | (h->merge << 21) | ((msg8(MERGE) + 2u) << 15) | (h->type << 10) | h->denom;
+    wr(VCN_RESIDUAL_SLICE, ((1u << (2u * n + 8u)) + (((qp_cb + h->cb) & 31u) << 17)) |
+                               (((qp_cr + h->cr) & 31u) << 22) | (n << 4) | (h->type << 1));
+    pred = (g->depth * 0x5000000u) | (h->merge << 21) | ((msg8(MERGE) + 2u) << 15) |
+           (h->type << 10) | h->denom;
     if (inter) {
         pred |= only_past() ? 0x4000u : 0u;
         if (h->tmvp)
@@ -667,7 +776,8 @@ static void setup_slice(const struct header *h, const struct geometry *g)
     }
     wr(VCN_INTER_MODE, pred);
     wr(VCN_CUR_POC0, job.hevc[CUR_POC / 4]);
-    wr(VCN_INTER_LISTS, (0x4000000u << g->depth) | (list_len[1] << 8) | (list_len[0] << 2) | h->weighted);
+    wr(VCN_INTER_LISTS,
+       (0x4000000u << g->depth) | (list_len[1] << 8) | (list_len[0] << 2) | h->weighted);
     wr(VCN_UNKNOWN_4F6, 0x80u << g->depth);
 }
 
@@ -678,14 +788,17 @@ static int block_taken(void)
     u32 n;
 
     for (n = 0; n < 200000u; n++) {
-        if (!(rd(VCN_PARSER_PENDING) | rd(VCN_RESIDUAL_EVENT) | rd(VCN_INTER_EVENT) | rd(VCN_MV_EVENT)))
+        if (!(rd(VCN_PARSER_PENDING) | rd(VCN_RESIDUAL_EVENT) | rd(VCN_INTER_EVENT) |
+              rd(VCN_MV_EVENT)))
             return 1;
     }
     return 0;
 }
 
 /* A block: its place, its tile, and its number in decoding order. */
-struct block { u32 x, y, col, row, at; };
+struct block {
+    u32 x, y, col, row, at;
+};
 
 static void find_block(struct block *b, u32 address, u32 cols)
 {
@@ -696,7 +809,8 @@ static void find_block(struct block *b, u32 address, u32 cols)
     for (b->row = 0; b->y >= row_at[b->row + 1u]; b->row++)
         ;
     b->at = row_at[b->row] * cols + col_at[b->col] * (row_at[b->row + 1u] - row_at[b->row]) +
-            (b->y - row_at[b->row]) * (col_at[b->col + 1u] - col_at[b->col]) + b->x - col_at[b->col];
+            (b->y - row_at[b->row]) * (col_at[b->col + 1u] - col_at[b->col]) + b->x -
+            col_at[b->col];
 }
 
 /* Go to the next block.  Returns 1 at the start of a row, 2 at the start of a
@@ -722,8 +836,10 @@ static u32 next_block(struct block *b)
  * tile. */
 static u32 block_port(const struct geometry *g, const struct block *b, u32 next_y, u32 start)
 {
-    u32 x0 = col_at[b->col], x1 = col_at[b->col + 1u] - 1u, y0 = row_at[b->row], width = x1 + 1u - x0;
-    u32 x = b->x, y = b->y, old = b->at - start, port = PORT_START_BLOCK;           /* old: blocks of the slice before this one */
+    u32 x0 = col_at[b->col], x1 = col_at[b->col + 1u] - 1u, y0 = row_at[b->row],
+        width = x1 + 1u - x0;
+    u32 x = b->x, y = b->y, old = b->at - start,
+        port = PORT_START_BLOCK; /* old: blocks of the slice before this one */
     u32 numbers = g->log2ctb == 6u ? 2u : g->log2ctb == 5u ? 8u : 16u;
 
     port |= BLOCK_NUMBER(old & (numbers - 1u));
@@ -751,16 +867,19 @@ static u32 block_port(const struct geometry *g, const struct block *b, u32 next_
  * after it, 0 on failure. */
 static u32 decode_blocks(const struct header *h, const struct geometry *g)
 {
-    u32 pps = job.hevc[PPS_FLAGS / 4], wpp = pps & PPS_WPP, last = g->cols * g->rows - 1u, port, end, step;
+    u32 pps = job.hevc[PPS_FLAGS / 4], wpp = pps & PPS_WPP, last = g->cols * g->rows - 1u, port,
+        end, step;
     struct block b, next;
 
     find_block(&b, h->start, g->cols);
-    step = b.at;                                        /* first block of the slice */
+    step = b.at; /* first block of the slice */
     find_block(&b, h->address, g->cols);
     if (h->dependent && !(b.x == col_at[b.col] && b.y == row_at[b.row])) {
         /* contexts of the row above, or of the last segment */
-        (void)vcpu_port(!(wpp && b.x == col_at[b.col]) ? PORT_CONTEXTS(LOAD_SEGMENT) :
-                        g->cols > 1u ? PORT_CONTEXTS(LOAD_ROW) : PORT_CONTEXTS(NEW_CONTEXTS), 0);
+        (void)vcpu_port(!(wpp && b.x == col_at[b.col]) ? PORT_CONTEXTS(LOAD_SEGMENT)
+                        : g->cols > 1u                 ? PORT_CONTEXTS(LOAD_ROW)
+                                                       : PORT_CONTEXTS(NEW_CONTEXTS),
+                        0);
     } else {
         (void)vcpu_port(PORT_CONTEXTS(NEW_CONTEXTS), 0);
         if (!h->dependent)
@@ -774,10 +893,14 @@ static u32 decode_blocks(const struct header *h, const struct geometry *g)
             kind = next_block(&next);
         if (!block_taken())
             return 0;
-        (void)vcpu_port(PORT_NEXT_BLOCK_HEVC(b.x, b.y, b.at == last ? 0u : kind ? next.x : b.x + 1u), 0);
+        (void)vcpu_port(PORT_NEXT_BLOCK_HEVC(b.x, b.y,
+                                             b.at == last ? 0u
+                                             : kind       ? next.x
+                                                          : b.x + 1u),
+                        0);
         port = block_port(g, &b, next.y, start);
         if (b.at == last) {
-            vcpu_select(port);                          /* nothing follows: no need to wait */
+            vcpu_select(port); /* nothing follows: no need to wait */
             return b.at + 1u;
         }
         if (!block_taken())
@@ -794,7 +917,9 @@ static u32 decode_blocks(const struct header *h, const struct geometry *g)
             (void)vcpu_port(PORT_DATA_END, 0);
             (void)vcpu_port(PORT_CABAC_START, 0);
             /* a single column has no block above right to take them from */
-            (void)vcpu_port(kind == 2u || g->cols == 1u ? PORT_CONTEXTS(NEW_CONTEXTS) : PORT_CONTEXTS(LOAD_ROW), 0);
+            (void)vcpu_port(kind == 2u || g->cols == 1u ? PORT_CONTEXTS(NEW_CONTEXTS)
+                                                        : PORT_CONTEXTS(LOAD_ROW),
+                            0);
         }
         b = next;
     }
@@ -864,13 +989,15 @@ static int depth_supported(void)
 int hevc_decode(void)
 {
     u32 pps = job.hevc[PPS_FLAGS / 4];
-    u32 min_cb = msg8(MIN_CB), min_tb = msg8(MIN_TB), scratch = 0x6000u + 2u * (((job.height + 255u) >> 8) * 4096u + 1024u);
+    u32 min_cb = msg8(MIN_CB), min_tb = msg8(MIN_TB),
+        scratch = 0x6000u + 2u * (((job.height + 255u) >> 8) * 4096u + 1024u);
     struct geometry g;
     int ok = 0;
 
-    if (job.width > 8192u || job.height > 4352u || job.width < 8u || job.height < 8u || job.dpb_pitch > 16384u ||
-        min_cb + msg8(DIFF_CB) > 3u || min_tb > min_cb || min_tb + msg8(DIFF_TB) > 3u || msg8(QP_DEPTH) > msg8(DIFF_CB) ||
-        msg8(EXTRA_BITS) > 7u || msg8(LOG2_POC) > 12u || msg8(CUR_SLOT) > 16u)
+    if (job.width > 8192u || job.height > 4352u || job.width < 8u || job.height < 8u ||
+        job.dpb_pitch > 16384u || min_cb + msg8(DIFF_CB) > 3u || min_tb > min_cb ||
+        min_tb + msg8(DIFF_TB) > 3u || msg8(QP_DEPTH) > msg8(DIFF_CB) || msg8(EXTRA_BITS) > 7u ||
+        msg8(LOG2_POC) > 12u || msg8(CUR_SLOT) > 16u)
         return 0;
     find_geometry(&g);
     /* At the end, behind the motion data of all pictures.  It is for the borders
@@ -886,7 +1013,7 @@ int hevc_decode(void)
     begin_picture(g.depth);
     if (wait_set(VCN_READER_STATUS, READER_READY))
         ok = decode_slices(&g);
-    if (g.depth) {                      /* the other codecs expect 8 bit */
+    if (g.depth) { /* the other codecs expect 8 bit */
         set_sample_size(0);
         wr(VCN_SAMPLE_FORMAT_3A9, 0x400822u);
     }

@@ -12,27 +12,31 @@ typedef unsigned char u8;
  * scripts/build_fw.py).  Memory that is read in other units than it was
  * written must be volatile, or the compiler picks the wrong bytes.
  */
-#define MEM32(a)  (*(volatile u32 *)(a))
-#define MEM8(a)   (*(volatile u8 *)(a))
+#define MEM32(a) (*(volatile u32 *)(a))
+#define MEM8(a)  (*(volatile u8 *)(a))
 
 /* Engine register by the number used in the kernel's vcn_2_0_0_offset.h. */
-#define REG(r)    MEM32(0x9feffe00u + ((r) << 2))
+#define REG(r) MEM32(0x9feffe00u + ((r) << 2))
 
 /* UVD_GFX10_ADDR_CONFIG, in the part of the registers the driver uses. */
 
-
-
 static inline void memw(void) { __asm__ __volatile__("memw" ::: "memory"); }
-static inline void wr(u32 r, u32 v) { REG(r) = v; memw(); }
+static inline void wr(u32 r, u32 v)
+{
+    REG(r) = v;
+    memw();
+}
 static inline u32 rd(u32 r) { return REG(r); }
 
-struct addr { u32 lo, hi; };
+struct addr {
+    u32 lo, hi;
+};
 
 /* Everything the driver told us about the current decode job. */
 struct job {
     u32 vmid;
     u32 ready;
-    u32 fresh;                      /* first picture of a session */
+    u32 fresh; /* first picture of a session */
     u32 codec, width, height;
     u32 bs_size, dpb_size, target_size, ctx_size;
     u32 dpb_pitch, pitch, uv_pitch, chroma_offset, luma_offset;
@@ -40,13 +44,13 @@ struct job {
     u32 feedback_number;
     struct addr bs, dpb, target, ctx, scaling, feedback, session;
     u32 has_avc;
-    u32 avc[281];                   /* rvcn_dec_message_avc_t */
+    u32 avc[281]; /* rvcn_dec_message_avc_t */
     u32 has_hevc;
-    u32 hevc[74];                   /* rvcn_dec_message_hevc_t */
+    u32 hevc[74]; /* rvcn_dec_message_hevc_t */
     u32 has_vp9;
-    u32 vp9[30];                    /* rvcn_dec_message_vp9_t */
+    u32 vp9[30]; /* rvcn_dec_message_vp9_t */
     u32 has_store;
-    u32 store[8];                   /* start of rvcn_dec_message_dynamic_dpb_t */
+    u32 store[8]; /* start of rvcn_dec_message_dynamic_dpb_t */
 };
 extern volatile struct job job;
 
@@ -63,7 +67,7 @@ u32 enc_wait(u32 value);
 int wait_set(u32 r, u32 mask);
 void engine_stuck(void);
 void ctx_wr(u32 index, u32 value);
-u32 map_data(u32 lo, u32 hi);           /* 16 KB of the job's memory */
+u32 map_data(u32 lo, u32 hi); /* 16 KB of the job's memory */
 void flush_data(void);
 void write_memory(u32 lo, u32 hi, u32 value);
 

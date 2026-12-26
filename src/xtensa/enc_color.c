@@ -35,10 +35,7 @@ static void load_matrix(const u32 *m, u32 first)
         indirect(0x4a85u + i, m[i]);
 }
 
-int input_is_rgb(volatile struct encoder *e)
-{
-    return e->input[6] >= PACKING_RGB;
-}
+int input_is_rgb(volatile struct encoder *e) { return e->input[6] >= PACKING_RGB; }
 
 /* Buffers that the unit shares with the encoder start at `line`. */
 void color_buffers(volatile struct encoder *e, u32 line)
@@ -62,17 +59,24 @@ void color_buffers(volatile struct encoder *e, u32 line)
 
 void color_begin(volatile struct encoder *e)
 {
-    static const struct setting curves[] = {                /* ? */
-        { 0x7bc, 0x12 }, { 0x7bd, 0x1f001 }, { 0x7be, 0 }, { 0x7bf, 0x1f001 }, { 0x7c0, 0 }, { 0x7c1, 0x1f001 }, { 0x7c2, 0 },
+    static const struct setting curves[] = {
+        /* ? */
+        { 0x7bc, 0x12 }, { 0x7bd, 0x1f001 }, { 0x7be, 0 }, { 0x7bf, 0x1f001 },
+        { 0x7c0, 0 },    { 0x7c1, 0x1f001 }, { 0x7c2, 0 },
     };
-    static const struct setting filter[] = {                /* between the samples */
-        { 0x78a, 0x1800080 }, { 0x78b, 0x800180 }, { 0x78c, 0x1800080 }, { 0x78d, 0x800180 }, { 0x78e, 0x1800080 },
-        { 0x78f, 0x800180 }, { 0x790, 0x1800080 }, { 0x791, 0x800180 }, { 0x7a4, 0x1000040 }, { 0x7a5, 0x1000180 },
+    static const struct setting filter[] = {
+        /* between the samples */
+        { 0x78a, 0x1800080 }, { 0x78b, 0x800180 },  { 0x78c, 0x1800080 }, { 0x78d, 0x800180 },
+        { 0x78e, 0x1800080 }, { 0x78f, 0x800180 },  { 0x790, 0x1800080 }, { 0x791, 0x800180 },
+        { 0x7a4, 0x1000040 }, { 0x7a5, 0x1000180 },
     };
-    u32 hevc = e->init[0] == STANDARD_HEVC, deep = e->input[5], ten = e->output[3], round = deep && !ten;
+    u32 hevc = e->init[0] == STANDARD_HEVC, deep = e->input[5], ten = e->output[3],
+        round = deep && !ten;
     u32 beside = e->output[2] == 0u, i;
 
-    wr(VCN_EFC_CTRL, (hevc ? 0x80012041u : 0xa0012040u) | (hevc && !e->deblock[6] ? 0x20000000u : 0u) | (beside ? 0x300u : 0x900u) | (deep ? 0x10u : 0u) | (ten ? 0x1000000u : 0u));
+    wr(VCN_EFC_CTRL, (hevc ? 0x80012041u : 0xa0012040u) |
+                         (hevc && !e->deblock[6] ? 0x20000000u : 0u) | (beside ? 0x300u : 0x900u) |
+                         (deep ? 0x10u : 0u) | (ten ? 0x1000000u : 0u));
     SET(curves);
     load_matrix(identity, 1);
     load_matrix(matrices[(e->output[0] ? 2u : 0u) | (e->output[1] ? 1u : 0u)], 0);
@@ -81,7 +85,7 @@ void color_begin(volatile struct encoder *e)
     wr(VCN_EFC_ROUND_7A0, round ? 0x40000412u : 0x40000400u);
     for (i = 0; i < 3u; i++)
         wr(VCN_EFC_INPUT_MASK(i), deep ? 0xffcu : 0xff0u);
-    for (i = 0; i < 3u; i++)            /* smallest and largest value */
+    for (i = 0; i < 3u; i++) /* smallest and largest value */
         wr(VCN_EFC_RANGE(i), ten ? 0x3fb0004u : 0xfe0001u);
     wr(VCN_EFC_ROUND_798, round ? 0xc2u : 0xe2u);
     SET(filter);
