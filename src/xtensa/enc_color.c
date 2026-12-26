@@ -35,10 +35,10 @@ static void load_matrix(const u32 *m, u32 first)
         indirect(0x4a85u + i, m[i]);
 }
 
-int input_is_rgb(volatile struct encoder *e) { return e->input.packing >= PACKING_RGB; }
+int input_is_rgb(struct encoder *e) { return e->input.packing >= PACKING_RGB; }
 
 /* Buffers that the unit shares with the encoder start at `line`. */
-void color_buffers(volatile struct encoder *e, u32 line)
+void color_buffers(struct encoder *e, u32 line)
 {
     u32 hevc = e->init.standard == STANDARD_HEVC, index = hevc ? VCN_LINE_E(2) : VCN_LINE_G(0), i;
     u32 size = hevc ? 0x2a86u : 0xc86u, step = hevc ? 0x550u : 0x190u;
@@ -57,7 +57,7 @@ void color_buffers(volatile struct encoder *e, u32 line)
     }
 }
 
-void color_begin(volatile struct encoder *e)
+void color_begin(struct encoder *e)
 {
     static const struct setting curves[] = {
         /* ? */

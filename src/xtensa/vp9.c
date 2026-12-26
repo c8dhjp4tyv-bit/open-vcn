@@ -113,8 +113,8 @@ enum {
 #define SEPARATE_STORE        8u /* job flag: sizes of the store are in the message */
 #define SELECT                4u /* transform size per block */
 
-static volatile u32 table_at; /* probability table in a cache window */
-static volatile u32 tx_mode, ref_mode;
+static u32 table_at; /* probability table in a cache window */
+static u32 tx_mode, ref_mode;
 
 static u32 msg8(u32 n) { return (job.vp9[n >> 2] >> ((n & 3u) << 3)) & 255u; }
 static u32 flags(void) { return job.vp9[0]; }

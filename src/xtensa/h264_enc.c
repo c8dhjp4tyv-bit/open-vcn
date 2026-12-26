@@ -4,7 +4,7 @@
 #include "enc_engine.h"
 
 /* Motion search: how many candidates to try and how far to refine. */
-static void motion_search(volatile struct encoder *e, u32 w, u32 h)
+static void motion_search(struct encoder *e, u32 w, u32 h)
 {
     static const struct {
         u32 r[9];
@@ -45,7 +45,7 @@ static void motion_search(volatile struct encoder *e, u32 w, u32 h)
 }
 
 /* The line buffers share one memory.  Most positions grow with the width. */
-static void line_buffers(volatile struct encoder *e, u32 w, u32 p_picture)
+static void line_buffers(struct encoder *e, u32 w, u32 p_picture)
 {
     static const struct setting fixed_a[] = {
         { VCN_LINE_B(0), 0x810000 },
@@ -143,7 +143,7 @@ static void setup_costs(u32 p_picture)
 }
 
 /* Size, kind of picture and deblocking. */
-static void setup_modes(volatile struct encoder *e, u32 w, u32 h, u32 p_picture)
+static void setup_modes(struct encoder *e, u32 w, u32 h, u32 p_picture)
 {
     u32 mbw = w >> 4, mbh = h >> 4, cabac = e->h264.misc.cabac;
 
@@ -175,7 +175,7 @@ static void setup_modes(volatile struct encoder *e, u32 w, u32 h, u32 p_picture)
     wr(VCN_DEBLOCK_SIZE, 0);
 }
 
-static void picture(volatile struct encoder *e, u32 w, u32 h, u32 p_picture)
+static void picture(struct encoder *e, u32 w, u32 h, u32 p_picture)
 {
     /* memory credits and time limits (?) */
     static const struct setting credits_a[] = {
@@ -253,7 +253,7 @@ static void picture(volatile struct encoder *e, u32 w, u32 h, u32 p_picture)
     encoder_timers();
 }
 
-static void header_gap(volatile struct encoder *e, u32 what, u32 first, int qp_delta)
+static void header_gap(struct encoder *e, u32 what, u32 first, int qp_delta)
 {
     (void)e;
     if (what == 0x20000u)
@@ -311,7 +311,7 @@ static int start_slice(u32 mbw, u32 qp, u32 blocks)
     return ok;
 }
 
-static int acceptable(volatile struct encoder *e, u32 limit)
+static int acceptable(struct encoder *e, u32 limit)
 {
     u32 w = e->init.width, h = e->init.height;
 
@@ -337,7 +337,7 @@ static int end_slice(u32 blocks)
 
 /* A picture on its way through the engine. */
 struct work {
-    volatile struct encoder *e;
+    struct encoder *e;
     u32 w, h, wide, high, blocks; /* wide, high: in blocks */
     u32 p, rgb, qp;
     u32 busy;                  /* what a fetch keeps busy */
@@ -348,7 +348,7 @@ struct work {
 
 static void find_slices(struct work *k)
 {
-    volatile struct encoder *e = k->e;
+    struct encoder *e = k->e;
 
     k->per_slice = e->slices.mode == 0u && e->slices.blocks >= 4u ? e->slices.blocks : k->blocks;
     /* a slice needs three blocks for its header; the last one gets what is left */
@@ -359,7 +359,7 @@ static void find_slices(struct work *k)
 /* The position of the last block, padding and size. */
 static int setup_size(const struct work *k)
 {
-    volatile struct encoder *e = k->e;
+    struct encoder *e = k->e;
     u32 last = ((k->high - 1u) << 9) | (k->wide - 1u), rgb = k->rgb;
     int ok = 1;
 
@@ -476,7 +476,7 @@ static int finish_blocks(struct work *k)
     return ok & flush(kind | 0x20000u);
 }
 
-int h264_encode(volatile struct encoder *e, u32 vmid, u32 qp, struct encoder_result *r)
+int h264_encode(struct encoder *e, u32 vmid, u32 qp, struct encoder_result *r)
 {
     struct work k = { 0 };
     u32 i, limit = encoder_limit(e);

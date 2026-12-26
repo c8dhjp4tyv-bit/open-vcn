@@ -107,8 +107,8 @@ struct encoder_result {
 };
 
 /* Return 1 when the picture was encoded. */
-int h264_encode(volatile struct encoder *e, u32 vmid, u32 qp, struct encoder_result *r);
-int hevc_encode(volatile struct encoder *e, u32 qp, struct encoder_result *r);
+int h264_encode(struct encoder *e, u32 vmid, u32 qp, struct encoder_result *r);
+int hevc_encode(struct encoder *e, u32 qp, struct encoder_result *r);
 
 /* main.c */
 u32 map_encoder_ib(u32 vmid, u32 lo, u32 hi);

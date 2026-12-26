@@ -63,9 +63,9 @@ enum { WIN_RING = 3, WIN_IB = 4, WIN_DATA = 5 };
 
 #define TIMEOUT          400000u /* polls, about 20 ms */
 
-volatile struct job job;
+struct job job;
 
-static volatile struct {
+static struct {
     u32 data0, data1, data2, mask, fence_value;
     struct addr ib;
     u32 in_ib;
@@ -215,7 +215,7 @@ void engine_stuck(void)
 enum { MSG_CREATE = 0, MSG_DECODE = 1 };
 enum { PART_DECODE = 2, PART_AVC = 6, PART_HEVC = 13, PART_VP9 = 14, PART_STORE = 16 };
 
-static u32 copy_part(volatile u32 *to, u32 bytes, u32 m, u32 off)
+static u32 copy_part(u32 *to, u32 bytes, u32 m, u32 off)
 {
     u32 k;
 
