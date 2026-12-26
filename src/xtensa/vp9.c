@@ -193,17 +193,17 @@ static void copy_table(u32 table_reg, u32 offset, u32 to_memory)
 {
     u32 n;
 
-    wr(0x309u, table_reg);
-    wr(0x5c2u, 1);
-    (void)wait_set(0x5c2u, 1);
-    wr(to_memory ? 0x3a3u : 0x3a0u, offset);
-    wr(to_memory ? 0x3a5u : 0x3a2u, 0xffu);
-    wr(0x340u, 0);
-    wr(0x341u, table_reg == T_SEGMENTS ? 0x701u : 0x1f09u);
-    wr(0x342u, to_memory ? 0x58015u : 0x18015u);
-    for (n = 0; n < 200000u && rd(0x38cu); n++)
+    wr(VCN_LINE_B(5), table_reg);
+    wr(MDM_DMA_CTL, 1);
+    (void)wait_set(MDM_DMA_CTL, 1);
+    wr(to_memory ? VCN_CTX_WRITE_OFFSET0 : VCN_CTX_READ_OFFSET0, offset);
+    wr(to_memory ? VCN_CTX_WRITE_SIZE : VCN_CTX_READ_SIZE, 0xffu);
+    wr(VCN_TABLE_COPY_340, 0);
+    wr(VCN_TABLE_COPY_341, table_reg == T_SEGMENTS ? 0x701u : 0x1f09u);
+    wr(VCN_TABLE_COPY_342, to_memory ? 0x58015u : 0x18015u);
+    for (n = 0; n < 200000u && rd(VCN_MEM_BUSY); n++)
         ;
-    wr(0x5c2u, 0);
+    wr(MDM_DMA_CTL, 0);
 }
 
 static void reset_contexts(void)
@@ -212,10 +212,10 @@ static void reset_contexts(void)
 
     if (!independent() || (!all && msg8(RESET) != 2u))
         return;
-    wr(0x315u, 0x2606u);
-    wr(0x3a9u, 0x5423u);
+    wr(VCN_LINE_B_SIZE(5), 0x2606u);
+    wr(VCN_SAMPLE_FORMAT_3A9, 0x5423u);
     copy_table(T_COPY, 0, 0);
-    wr(0x3abu, 0x5422u);
+    wr(VCN_SAMPLE_FORMAT_3AB, 0x5422u);
     for (i = 0; i < 4u; i++) {
         if (all || i == (msg8(CONTEXT) & 3u))
             copy_table(T_COPY, CTX_BYTES * (1u + i), 1);
@@ -228,23 +228,29 @@ static u32 tile_start(u32 n, u32 log2, u32 blocks) { return (n * blocks) >> log2
 
 static void begin_picture(const struct frame *f)
 {
-    static const u32 ctx_users[] = { 0x5f5, 0x5f3, 0x5f1, 0x5ef, 0x611 };
+    static const u32 ctx_users[] = {
+        VCN_BASE_CTX_5F5,
+        VCN_BASE_CTX_5F3,
+        VCN_BASE_CTX_5F1,
+        VCN_BASE_CTX_5EF,
+        VCN_BASE_TABLES,
+    };
     u32 i;
 
     begin_common(9u, 0x10f9fe0u);
     setup_surfaces();
     for (i = 0; i < 5u; i++)
         set_base(ctx_users[i], job.ctx.lo, job.ctx.hi);
-    wr(0x5c2u, 0);
-    wr(0x360u, 0x7bu);
-    wr(0x5a1u, 0x1000000u);
+    wr(MDM_DMA_CTL, 0);
+    wr(VCN_SOURCE_PITCH, 0x7bu);
+    wr(VCN_EVENT_ENABLE, 0x1000000u);
     if (f->deep) {
-        wr(R_LAYOUT, layout() | 0xc000000u);
-        wr(0x351u, 0x10800f0u);
+        wr(VCN_RECON_LAYOUT, layout() | 0xc000000u);
+        wr(VCN_SOURCE_LAYOUT, 0x10800f0u);
     }
-    wr(0x402u, 0xff4029u);
+    wr(VCN_PARSER_CTRL, 0xff4029u);
     enable_picture_units(9u, 9u, f->deep ? 0x50000009u : 9u);
-    wr(R_JOB_DONE, 0);
+    wr(UVD_JOB_DONE, 0);
     clocks_ready();
     start_reader();
 }
@@ -252,27 +258,96 @@ static void begin_picture(const struct frame *f)
 static void setup_line_buffers(u32 cols)
 {
     static const u32 fixed[][2] = {
-        { 0x32c, 0x2000000 }, { 0x330, 0x8007 }, { 0x32d, 0x2000800 }, { 0x331, 0x2007 }, { 0x33c, 0x20 },
-        { 0x33d, 0x2000a00 }, { 0x33c, 0x2c }, { 0x33d, 0x2007 }, { 0x307, 0x2000000 }, { 0x313, 0x2047 },
-        { 0x308, 0x2000204 }, { 0x314, 0x847 }, { 0x309, 0x4000288 }, { 0x315, 0x2606 }, { 0x31d, 0x2000000 },
-        { 0x325, 0x1006 }, { 0x31c, 0x12000100 }, { 0x324, 0x9006 }, { 0x320, 0x2000a00 }, { 0x328, 0x1006 },
-        { 0x322, 0x20000b00 }, { 0x32a, 0x406 }, { 0x321, 0x20000b40 }, { 0x329, 0x406 }, { 0x31f, 0x10000b80 },
-        { 0x327, 0x1206 }, { 0x31e, 0x10000ca0 }, { 0x326, 0x1206 }, { 0x32e, 0x4000c00 }, { 0x304, 0x100104e8 },
-        { 0x310, 0x2006 }, { 0x305, 0x100108e8 }, { 0x311, 0x1006 }, { 0x33c, 0x38 }, { 0x33d, 0x24000000 },
-        { 0x33c, 0x40 }, { 0x33d, 0x4808 }, { 0x306, 0x2000ae8 }, { 0x312, 0x4007 }, { 0x2e4, 0x10000000 },
-        { 0x2f4, 0x20006 }, { 0x2e5, 0x28002000 }, { 0x2f5, 0xa06 }, { 0x2e6, 0x280020a0 }, { 0x2f6, 0xa06 },
-        { 0x2ef, 0x10002140 }, { 0x2ff, 0x3006 }, { 0x2f0, 0x10002440 }, { 0x300, 0x2006 }, { 0x33f, 2 },
-        { 0x4c4, 0xa }, { 0x4c5, 0x12 }, { 0x423, 0x34313000 }, { 0x443, 0x15401314 }, { 0x489, 0x333230 },
-        { 0x48a, 0x110010 }, { 0x49b, 0x343100 }, { 0x48b, 0x363735 }, { 0x54f, 0xd9bb5 }, { 0x52c, 0x24262521 },
-        { 0x52d, 0x232220 }, { 0x2cf, 0x12513000 }, { 0x33c, 5 }, { 0x33d, 0xd31c00 }, { 0x4c7, 0x1110 },
-        { 0x33c, 0x2d }, { 0x33d, 0x2006 }, { 0x33c, 0x2e }, { 0x33d, 0x806 }, { 0x33c, 0x2f }, { 0x33d, 0x806 },
+        { VCN_LINE_D(0), 0x2000000 },
+        { VCN_LINE_D_SIZE(0), 0x8007 },
+        { VCN_LINE_D(1), 0x2000800 },
+        { VCN_LINE_D_SIZE(1), 0x2007 },
+        { VCN_BUFFER_INDEX, VCN_LINE_F(0) },
+        { VCN_BUFFER_DATA, 0x2000a00 },
+        { VCN_BUFFER_INDEX, VCN_LINE_F_SIZE(0) },
+        { VCN_BUFFER_DATA, 0x2007 },
+        { VCN_LINE_B(3), 0x2000000 },
+        { VCN_LINE_B_SIZE(3), 0x2047 },
+        { VCN_LINE_B(4), 0x2000204 },
+        { VCN_LINE_B_SIZE(4), 0x847 },
+        { VCN_LINE_B(5), 0x4000288 },
+        { VCN_LINE_B_SIZE(5), 0x2606 },
+        { VCN_LINE_C(1), 0x2000000 },
+        { VCN_LINE_C_SIZE(1), 0x1006 },
+        { VCN_LINE_C(0), 0x12000100 },
+        { VCN_LINE_C_SIZE(0), 0x9006 },
+        { VCN_LINE_C(4), 0x2000a00 },
+        { VCN_LINE_C_SIZE(4), 0x1006 },
+        { VCN_LINE_C(6), 0x20000b00 },
+        { VCN_LINE_C_SIZE(6), 0x406 },
+        { VCN_LINE_C(5), 0x20000b40 },
+        { VCN_LINE_C_SIZE(5), 0x406 },
+        { VCN_LINE_C(3), 0x10000b80 },
+        { VCN_LINE_C_SIZE(3), 0x1206 },
+        { VCN_LINE_C(2), 0x10000ca0 },
+        { VCN_LINE_C_SIZE(2), 0x1206 },
+        { VCN_LINE_D(2), 0x4000c00 },
+        { VCN_LINE_B(0), 0x100104e8 },
+        { VCN_LINE_B_SIZE(0), 0x2006 },
+        { VCN_LINE_B(1), 0x100108e8 },
+        { VCN_LINE_B_SIZE(1), 0x1006 },
+        { VCN_BUFFER_INDEX, VCN_LINE_G(0) },
+        { VCN_BUFFER_DATA, 0x24000000 },
+        { VCN_BUFFER_INDEX, VCN_LINE_G_SIZE(0) },
+        { VCN_BUFFER_DATA, 0x4808 },
+        { VCN_LINE_B(2), 0x2000ae8 },
+        { VCN_LINE_B_SIZE(2), 0x4007 },
+        { VCN_LINE_A(0), 0x10000000 },
+        { VCN_LINE_A_SIZE(0), 0x20006 },
+        { VCN_LINE_A(1), 0x28002000 },
+        { VCN_LINE_A_SIZE(1), 0xa06 },
+        { VCN_LINE_A(2), 0x280020a0 },
+        { VCN_LINE_A_SIZE(2), 0xa06 },
+        { VCN_LINE_A(11), 0x10002140 },
+        { VCN_LINE_A_SIZE(11), 0x3006 },
+        { VCN_LINE_A(12), 0x10002440 },
+        { VCN_LINE_A_SIZE(12), 0x2006 },
+        { VCN_BUFFER_CTRL, 2 },
+        { VCN_REF_SIZE_INDEX, 0xa },
+        { VCN_REF_SIZE_DATA, 0x12 },
+        { VCN_BUFFER_MAP_423, 0x34313000 },
+        { VCN_BUFFER_MAP_443, 0x15401314 },
+        { VCN_BUFFER_MAP_489, 0x333230 },
+        { VCN_BUFFER_MAP_48A, 0x110010 },
+        { VCN_BUFFER_MAP_49B, 0x343100 },
+        { VCN_BUFFER_MAP_48B, 0x363735 },
+        { VCN_UNKNOWN_54F, 0xd9bb5 },
+        { VCN_BUFFER_MAP_52C, 0x24262521 },
+        { VCN_BUFFER_MAP_52D, 0x232220 },
+        { VCN_UNKNOWN_2CF, 0x12513000 },
+        { VCN_BUFFER_INDEX, VCN_BUFFER_CREDITS(5) },
+        { VCN_BUFFER_DATA, 0xd31c00 },
+        { VCN_BUFFER_MAP_4C7, 0x1110 },
+        { VCN_BUFFER_INDEX, VCN_LINE_F_SIZE(1) },
+        { VCN_BUFFER_DATA, 0x2006 },
+        { VCN_BUFFER_INDEX, VCN_LINE_F_SIZE(2) },
+        { VCN_BUFFER_DATA, 0x806 },
+        { VCN_BUFFER_INDEX, VCN_LINE_F_SIZE(3) },
+        { VCN_BUFFER_DATA, 0x806 },
     };
     /* Above 4096 pixels these need twice the room and move apart. */
     static const u32 wide[][2] = {
-        { 0x2e4, 0x20000000 }, { 0x2f4, 0x40006 }, { 0x2e5, 0x28004000 }, { 0x2e6, 0x280040a0 }, { 0x2ef, 0x10004140 },
-        { 0x2f0, 0x10004440 }, { 0x31c, 0x12000200 }, { 0x324, 0x12006 }, { 0x31e, 0x100017a0 }, { 0x31f, 0x10001680 },
-        { 0x320, 0x2001400 }, { 0x328, 0x2006 }, { 0x321, 0x20001640 }, { 0x322, 0x20001600 }, { 0x325, 0x2006 },
-        { 0x33f, 0x20002 },
+        { VCN_LINE_A(0), 0x20000000 },
+        { VCN_LINE_A_SIZE(0), 0x40006 },
+        { VCN_LINE_A(1), 0x28004000 },
+        { VCN_LINE_A(2), 0x280040a0 },
+        { VCN_LINE_A(11), 0x10004140 },
+        { VCN_LINE_A(12), 0x10004440 },
+        { VCN_LINE_C(0), 0x12000200 },
+        { VCN_LINE_C_SIZE(0), 0x12006 },
+        { VCN_LINE_C(2), 0x100017a0 },
+        { VCN_LINE_C(3), 0x10001680 },
+        { VCN_LINE_C(4), 0x2001400 },
+        { VCN_LINE_C_SIZE(4), 0x2006 },
+        { VCN_LINE_C(5), 0x20001640 },
+        { VCN_LINE_C(6), 0x20001600 },
+        { VCN_LINE_C_SIZE(1), 0x2006 },
+        { VCN_BUFFER_CTRL, 0x20002 },
     };
     u32 i, n = cols * 8u;
 
@@ -280,22 +355,22 @@ static void setup_line_buffers(u32 cols)
         wr(fixed[i][0], fixed[i][1]);
     for (i = 0; job.width > 4096u && i < sizeof(wide) / sizeof(wide[0]); i++)
         wr(wide[i][0], wide[i][1]);
-    wr(0x332u, (n << 4) | 6u);
-    wr(0x32fu, 0x4000c00u + n);
-    wr(0x333u, (n << 4) | 6u);
-    wr(0x33cu, 0x21u);
-    wr(0x33du, 0x10010c00u + n * 2u);
-    wr(0x33cu, 0x22u);
-    wr(0x33du, 0x8011000u + n * 2u);
-    wr(0x33cu, 0x23u);
-    wr(0x33du, 0x8011100u + n * 2u);
+    wr(VCN_LINE_D_SIZE(2), (n << 4) | 6u);
+    wr(VCN_LINE_D(3), 0x4000c00u + n);
+    wr(VCN_LINE_D_SIZE(3), (n << 4) | 6u);
+    wr(VCN_BUFFER_INDEX, VCN_LINE_F(1));
+    wr(VCN_BUFFER_DATA, 0x10010c00u + n * 2u);
+    wr(VCN_BUFFER_INDEX, VCN_LINE_F(2));
+    wr(VCN_BUFFER_DATA, 0x8011000u + n * 2u);
+    wr(VCN_BUFFER_INDEX, VCN_LINE_F(3));
+    wr(VCN_BUFFER_DATA, 0x8011100u + n * 2u);
 }
 
 /* Loop filter levels, five per register: per segment one for intra blocks and
  * two for each reference picture. */
 static void setup_filter(void)
 {
-    u32 v = msg8(LEVEL) | (msg8(SHARPNESS) << 8), shift = 24, r = 0x55cu, seg, i;
+    u32 v = msg8(LEVEL) | (msg8(SHARPNESS) << 8), shift = 24, r = VCN_VP9_FILTER_LEVELS, seg, i;
 
     for (seg = 0; seg < 8u; seg++) {
         for (i = 0; i < 8u; i++) {
@@ -320,7 +395,7 @@ static void setup_tiles(const struct frame *f)
 {
     u32 x, y, n = 0, x0, x1, y0, y1;
 
-    wr(0x336u, 0x24u);
+    wr(VCN_TILE_INDEX, 0x24u);
     for (y = 0; y < 1u << f->tile_rows; y++) {
         y0 = tile_start(y, f->tile_rows, f->rows);
         y1 = tile_start(y + 1u, f->tile_rows, f->rows);
@@ -330,10 +405,10 @@ static void setup_tiles(const struct frame *f)
         for (x = 0; x < 1u << f->tile_cols; x++) {
             x0 = tile_start(x, f->tile_cols, f->cols);
             x1 = tile_start(x + 1u, f->tile_cols, f->cols) - 1u;
-            wr(0x337u, (y0 * 0x1010000u) | (x0 * 0x101u));
-            wr(0x337u, (y1 * 0x1010000u) | (x1 * 0x101u));
+            wr(VCN_TILE_DATA, (y0 * 0x1010000u) | (x0 * 0x101u));
+            wr(VCN_TILE_DATA, (y1 * 0x1010000u) | (x1 * 0x101u));
             if ((++n & 3u) == 0u)
-                wr(0x336u, 0x24u | ((n >> 2) << 24));
+                wr(VCN_TILE_INDEX, 0x24u | ((n >> 2) << 24));
         }
     }
 }
@@ -343,16 +418,16 @@ static void setup_references(const struct frame *f)
 {
     u32 i;
 
-    wr(0x4cdu, 0x45u);
-    wr(0x4ceu, 0);
+    wr(VCN_REF_TABLE, 0x45u);
+    wr(VCN_REF_TABLE_INDEX, 0);
     for (i = 0; i < 3u; i++) {
-        wr(0x4cfu, msg8(REFS + i) * f->size);
-        wr(0x4c4u, 1u + 3u * i);
-        wr(0x4c5u, (job.height << 16) | job.width);
-        wr(0x4c4u, 2u + 3u * i);
-        wr(0x4c5u, (f->height << 16) | f->stride);
-        wr(0x4c4u, 3u + 3u * i);
-        wr(0x4c5u, 0x40004000u);                        /* scale 1:1 */
+        wr(VCN_REF_TABLE_DATA, msg8(REFS + i) * f->size);
+        wr(VCN_REF_SIZE_INDEX, 1u + 3u * i);
+        wr(VCN_REF_SIZE_DATA, (job.height << 16) | job.width);
+        wr(VCN_REF_SIZE_INDEX, 2u + 3u * i);
+        wr(VCN_REF_SIZE_DATA, (f->height << 16) | f->stride);
+        wr(VCN_REF_SIZE_INDEX, 3u + 3u * i);
+        wr(VCN_REF_SIZE_DATA, 0x40004000u);                        /* scale 1:1 */
     }
 }
 
@@ -391,66 +466,66 @@ static void setup_picture(const struct frame *f, u32 last, u32 odd, u32 odd_map,
     u32 row = (f->cols * 64u + 255u) & ~255u, prev = flags() & F_PREV_MVS, span;
 
     setup_line_buffers(f->cols);
-    wr(0x3aau, f->deep ? 0x8320bu : 0x300bu);
-    wr(0x39fu, f->deep ? 0x8320bu : 0x300bu);
-    wr(0x35eu, cur * f->size);
-    wr(0x35fu, cur * f->size + f->luma);
-    wr(0x362u, (((f->stride >> 1) - 1u) << 16) | (f->stride - 1u));
+    wr(VCN_SAMPLE_FORMAT_3AA, f->deep ? 0x8320bu : 0x300bu);
+    wr(VCN_SAMPLE_FORMAT_39F, f->deep ? 0x8320bu : 0x300bu);
+    wr(VCN_DPB_LUMA_OFFSET, cur * f->size);
+    wr(VCN_DPB_CHROMA_OFFSET, cur * f->size + f->luma);
+    wr(VCN_DPB_PITCH, (((f->stride >> 1) - 1u) << 16) | (f->stride - 1u));
     setup_filter();
-    wr(0x41du, (h4 << 18) | (w8 << 3));
-    wr(0x440u, frame_mode(last, have_map));
-    wr(0x441u, (msg8(BASE_Q) << 8) | (depth << 16) | lossless());
-    wr(0x486u, (h4 << 18) | (w8 << 3) | (f->deep ? 0x4000u : 0u));
-    wr(0x488u, inter ? 2u : 0u);
-    wr(0x485u, depth | ((msg8(Y_DC) & 31u) << 16) | ((msg8(UV_DC) & 31u) << 21) | ((msg8(UV_AC) & 31u) << 26) |
+    wr(VCN_PARSER_SIZE, (h4 << 18) | (w8 << 3));
+    wr(VCN_VP9_FRAME, frame_mode(last, have_map));
+    wr(VCN_VP9_QUANT, (msg8(BASE_Q) << 8) | (depth << 16) | lossless());
+    wr(VCN_RESIDUAL_SIZE, (h4 << 18) | (w8 << 3) | (f->deep ? 0x4000u : 0u));
+    wr(VCN_RESIDUAL_SLICE, inter ? 2u : 0u);
+    wr(VCN_RESIDUAL_FORMAT, depth | ((msg8(Y_DC) & 31u) << 16) | ((msg8(UV_DC) & 31u) << 21) | ((msg8(UV_AC) & 31u) << 26) |
                (lossless() << 31));
-    wr(0x4cbu, (h << 14) | w);
-    wr(0x4c8u, (h << 13) | w);
-    wr(0x4cau, depth * 0x5000000u);
+    wr(VCN_INTER_BLOCKS, (h << 14) | w);
+    wr(VCN_INTER_SIZE, (h << 13) | w);
+    wr(VCN_INTER_MODE, depth * 0x5000000u);
     set_filter_size(w8, h4);
-    wr(0x549u, 0x3800000u | ((f->rows - 1u) << 12) | ((f->cols - 1u) << 4));
+    wr(VCN_DEBLOCK_BLOCKS, 0x3800000u | ((f->rows - 1u) << 12) | ((f->cols - 1u) << 4));
     setup_tiles(f);
     for (i = 0; i < 3u; i++)
         bias |= (msg8(SIGN_BIAS + i) & 1u) << i;
-    wr(0x4c4u, 0);
-    wr(0x4c5u, 4u | (inter ? 1u : 0u) | ((flags() & F_HIGH_PRECISION) ? 0x10u : 0u) | (prev ? 0x20u : 0u) |
+    wr(VCN_REF_SIZE_INDEX, 0);
+    wr(VCN_REF_SIZE_DATA, 4u | (inter ? 1u : 0u) | ((flags() & F_HIGH_PRECISION) ? 0x10u : 0u) | (prev ? 0x20u : 0u) |
                (inter ? bias << 9 : 0u));
-    wr(0x3a9u, 0x5423u);
+    wr(VCN_SAMPLE_FORMAT_3A9, 0x5423u);
     if (!intra())
         setup_references(f);
 
     copy_table(T_OLD, CTX_BYTES * (1u + context()), 0);
-    set_base(0x5f5u, job.scaling.lo, job.scaling.hi);
+    set_base(VCN_BASE_CTX_5F5, job.scaling.lo, job.scaling.hi);
     copy_table(T_NEW, 0, 0);
     if (flags() & F_SEGMENTS)
         copy_table(T_SEGMENTS, P_SEGMENTS, 0);
-    wr(0x309u, 0x4000288u);
+    wr(VCN_LINE_B(5), 0x4000288u);
 
     span = (((f->cols + 7u) >> 3 << 24) - 0x10000u) | 0x7ffu;
     if (flags() & F_SEGMENTS) {
-        wr(0x3a1u, odd_map ? CTX_MAP_B : CTX_MAP_A);    /* read */
-        wr(0x3a4u, odd_map ? CTX_MAP_A : CTX_MAP_B);    /* write */
-        wr(0x3a5u, span & ~0x7ffu);
-        wr(0x3a2u, span & ~0x7ffu);
+        wr(VCN_CTX_READ_OFFSET1, odd_map ? CTX_MAP_B : CTX_MAP_A);    /* read */
+        wr(VCN_CTX_WRITE_OFFSET1, odd_map ? CTX_MAP_A : CTX_MAP_B);    /* write */
+        wr(VCN_CTX_WRITE_SIZE, span & ~0x7ffu);
+        wr(VCN_CTX_READ_SIZE, span & ~0x7ffu);
     }
 
     /* motion vectors of this frame and of the last one */
-    wr(0x38fu, odd ? CTX_MOTION_A : CTX_MOTION_B);
-    wr(0x390u, row - 1u);
-    wr(0x363u, odd ? CTX_MOTION_B : CTX_MOTION_A);
-    wr(0x364u, (row >> 3) - 1u);
-    wr(0x3a9u, f->deep ? 0x2680823u : 0x2600823u);
-    wr(0x3abu, f->deep ? 0x2580422u : 0x2500422u);
-    wr(0x5c2u, 8);
-    wr(0x52eu, (used_tiles(f) << 13) | 8u | (inter ? 1u : 0u) |
+    wr(VCN_MOTION_WRITE_OFFSET, odd ? CTX_MOTION_A : CTX_MOTION_B);
+    wr(VCN_MOTION_WRITE_ROW, row - 1u);
+    wr(VCN_MOTION_READ_OFFSET, odd ? CTX_MOTION_B : CTX_MOTION_A);
+    wr(VCN_MOTION_READ_ROW, (row >> 3) - 1u);
+    wr(VCN_SAMPLE_FORMAT_3A9, f->deep ? 0x2680823u : 0x2600823u);
+    wr(VCN_SAMPLE_FORMAT_3AB, f->deep ? 0x2580422u : 0x2500422u);
+    wr(MDM_DMA_CTL, 8);
+    wr(VCN_MV_VP9_FRAME, (used_tiles(f) << 13) | 8u | (inter ? 1u : 0u) |
                ((flags() & F_SEGMENTS) ? 2u : 0u) |
                (have_map ? 4u : 0u) | (inter && prev ? 0x10u : 0u));
-    set_base(0x5f1u, job.ctx.lo, job.ctx.hi);
-    set_base(0x5f5u, job.ctx.lo, job.ctx.hi);
-    wr(0x3a3u, CTX_LEFT);
-    wr(0x3a0u, CTX_LEFT);
-    wr(0x3a5u, span);
-    wr(0x3a2u, span);
+    set_base(VCN_BASE_CTX_5F1, job.ctx.lo, job.ctx.hi);
+    set_base(VCN_BASE_CTX_5F5, job.ctx.lo, job.ctx.hi);
+    wr(VCN_CTX_WRITE_OFFSET0, CTX_LEFT);
+    wr(VCN_CTX_READ_OFFSET0, CTX_LEFT);
+    wr(VCN_CTX_WRITE_SIZE, span);
+    wr(VCN_CTX_READ_SIZE, span);
 }
 
 static int block_taken(void)
@@ -458,7 +533,7 @@ static int block_taken(void)
     u32 n;
 
     for (n = 0; n < 200000u; n++) {
-        if (!(rd(0x409u) | rd(0x481u) | rd(0x4c1u) | rd(0x501u)))
+        if (!(rd(VCN_PARSER_PENDING) | rd(VCN_RESIDUAL_EVENT) | rd(VCN_INTER_EVENT) | rd(VCN_MV_EVENT)))
             return 1;
     }
     return 0;
@@ -515,7 +590,7 @@ static int decode_tiles(const struct frame *f)
     u32 tiles = 1u << (f->tile_cols + f->tile_rows);
     struct tile t;
 
-    if (!wait_set(0x406u, 0x3fc00000u))
+    if (!wait_set(VCN_READER_STATUS, 0x3fc00000u))
         return 0;
     (void)vcpu_port(PORT_CABAC_START, 0);
     for (n = 0; n < tiles; n++) {
@@ -569,7 +644,7 @@ static int run_engine(const struct frame *f, u32 last, u32 odd, u32 odd_map, u32
     u32 i, ok = 0;
 
     begin_picture(f);
-    if (wait_set(0x406u, 0x3fc00000u)) {
+    if (wait_set(VCN_READER_STATUS, 0x3fc00000u)) {
         reset_contexts();
         (void)vcpu_port(PORT_PART(skipped()), 0);
         (void)vcpu_port(0xdu, 0);
@@ -593,19 +668,19 @@ static int run_engine(const struct frame *f, u32 last, u32 odd, u32 odd_map, u32
             flush_data();                               /* the fence must find nothing in the cache */
         if (ok) {
             (void)vcpu_port(9u, 0);                     /* adapt the probabilities */
-            ok = wait_set(0x5a2u, 0x1000000u);
-            wr(0x5a3u, 0x1000000u);
+            ok = wait_set(VCN_EVENT_STATUS, 0x1000000u);
+            wr(VCN_EVENT_ACK, 0x1000000u);
             ok = ok && units_idle() && memory_idle();
             if (flags() & F_REFRESH) {
-                wr(0x3abu, 0x5422u);
+                wr(VCN_SAMPLE_FORMAT_3AB, 0x5422u);
                 copy_table(T_NEW, CTX_BYTES * (1u + context()), 1);
             }
         }
     }
-    wr(0x3a9u, 0x400822u);                              /* as the other codecs expect it */
-    wr(0x3aau, 0x300bu);
-    wr(0x39fu, 0x300bu);
-    wr(0x33fu, 2);
+    wr(VCN_SAMPLE_FORMAT_3A9, 0x400822u);                              /* as the other codecs expect it */
+    wr(VCN_SAMPLE_FORMAT_3AA, 0x300bu);
+    wr(VCN_SAMPLE_FORMAT_39F, 0x300bu);
+    wr(VCN_BUFFER_CTRL, 2);
     end_picture();
     return (int)ok;
 }
