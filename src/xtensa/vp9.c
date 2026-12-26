@@ -497,20 +497,21 @@ static void setup_references(const struct frame *f)
 
 static u32 frame_mode(u32 last, u32 have_map)
 {
-    u32 v = 8u | (tx_mode << 10) | (msg8(INTERP) << 25), bias = 0, i, fixed, first, second;
+    u32 v = 8u | VP9_FRAME_TX_MODE(tx_mode) | VP9_FRAME_INTERPOLATION(msg8(INTERP)), bias = 0, i,
+        fixed, first, second;
 
-    v |= (flags() & F_INTER) ? 1u : 0u;
-    v |= (flags() & F_INTRA_ONLY) ? 2u : 0u;
-    v |= (last & (F_INTER << 16)) ? 4u : 0u; /* the last frame was no key frame */
-    v |= (flags() & F_PARALLEL) ? 0x20u : 0u;
-    v |= (flags() & F_HIGH_PRECISION) ? 0x200u : 0u;
-    v |= (flags() & F_RESILIENT) ? 0x20000000u : 0u;
+    v |= (flags() & F_INTER) ? VP9_FRAME_INTER : 0u;
+    v |= (flags() & F_INTRA_ONLY) ? VP9_FRAME_INTRA_ONLY : 0u;
+    v |= (last & (F_INTER << 16)) ? VP9_FRAME_LAST_INTER : 0u;
+    v |= (flags() & F_PARALLEL) ? VP9_FRAME_PARALLEL : 0u;
+    v |= (flags() & F_HIGH_PRECISION) ? VP9_FRAME_HIGH_PRECISION : 0u;
+    v |= (flags() & F_RESILIENT) ? VP9_FRAME_RESILIENT : 0u;
     if (flags() & F_SEGMENTS) {
-        v |= 0x40u;
-        v |= (flags() & F_SEG_MAP) ? 0x80u : 0u;
-        v |= (flags() & F_SEG_TEMPORAL) ? 0x100u : 0u;
+        v |= VP9_FRAME_SEGMENTS;
+        v |= (flags() & F_SEG_MAP) ? VP9_FRAME_SEGMENT_MAP : 0u;
+        v |= (flags() & F_SEG_TEMPORAL) ? VP9_FRAME_SEGMENT_TEMPORAL : 0u;
     }
-    v |= have_map ? 0x10000000u : 0u;
+    v |= have_map ? VP9_FRAME_HAVE_MAP : 0u;
     for (i = 0; i < 3u; i++)
         bias |= (msg8(SIGN_BIAS + i) & 1u) << i;
     if (!intra() && bias != 0u && bias != 7u) {
@@ -520,9 +521,10 @@ static u32 frame_mode(u32 last, u32 have_map)
                                                           : 1u;
         first = fixed == 1u ? 2u : 1u;
         second = fixed == 3u ? 2u : 3u;
-        v |= (ref_mode << 13) | (first << 15) | (second << 17) | (fixed << 19);
+        v |= VP9_FRAME_REFERENCE_MODE(ref_mode) | VP9_FRAME_COMPOUND_FIRST(first) |
+             VP9_FRAME_COMPOUND_SECOND(second) | VP9_FRAME_COMPOUND_FIXED(fixed);
     }
-    return v | (bias << 22);
+    return v | VP9_FRAME_SIGN_BIAS(bias);
 }
 
 static void setup_picture(const struct frame *f, u32 last, u32 odd, u32 odd_map, u32 have_map)
@@ -540,7 +542,8 @@ static void setup_picture(const struct frame *f, u32 last, u32 odd, u32 odd_map,
     setup_filter();
     wr(VCN_PARSER_SIZE, (h4 << 18) | (w8 << 3));
     wr(VCN_VP9_FRAME, frame_mode(last, have_map));
-    wr(VCN_VP9_QUANT, (msg8(BASE_Q) << 8) | (depth << 16) | lossless());
+    wr(VCN_VP9_QUANT, VP9_QUANT_BASE(msg8(BASE_Q)) | VP9_QUANT_DEPTH(depth) |
+                          (lossless() ? VP9_QUANT_LOSSLESS : 0u));
     wr(VCN_RESIDUAL_SIZE, (h4 << 18) | (w8 << 3) | (f->deep ? 0x4000u : 0u));
     wr(VCN_RESIDUAL_SLICE, inter ? 2u : 0u);
     wr(VCN_RESIDUAL_FORMAT, depth | ((msg8(Y_DC) & 31u) << 16) | ((msg8(UV_DC) & 31u) << 21) |
@@ -549,7 +552,8 @@ static void setup_picture(const struct frame *f, u32 last, u32 odd, u32 odd_map,
     wr(VCN_INTER_SIZE, (h << 13) | w);
     wr(VCN_INTER_MODE, depth * 0x5000000u);
     set_filter_size(w8, h4);
-    wr(VCN_DEBLOCK_BLOCKS, 0x3800000u | ((f->rows - 1u) << 12) | ((f->cols - 1u) << 4));
+    wr(VCN_DEBLOCK_BLOCKS,
+       DEBLOCK_LOG2_TBS(3u) | DEBLOCK_LOG2_CTB(2u) | DEBLOCK_ROWS(f->rows) | DEBLOCK_COLS(f->cols));
     setup_tiles(f);
     for (i = 0; i < 3u; i++)
         bias |= (msg8(SIGN_BIAS + i) & 1u) << i;

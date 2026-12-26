@@ -300,73 +300,153 @@
 #define VCN_BUFFER_MAP_705 0x705u
 
 /* Reader and parser. */
-#define VCN_READER_POSITION   0x28au
-#define VCN_READER_SIZE       0x28cu
-#define VCN_READER_START_CODE 0x28eu
-#define VCN_PARSER_EVENT      0x401u
-#define VCN_PARSER_CTRL       0x402u
-#define VCN_PARSER_STATUS     0x403u
-#define VCN_READER_CTRL       0x405u
-#define VCN_READER_STATUS     0x406u
-#define READER_READY          0x3fc00000u
-#define VCN_PARSER_DONE       0x407u
-#define VCN_PARSER_PENDING    0x409u
-#define VCN_H264_PICTURE      0x40cu /* width in blocks << 8, CABAC */
-#define VCN_H264_SLICE        0x40du
-#define VCN_READER_RESET      0x41au
-#define VCN_PARSER_SIZE       0x41du
-#define VCN_HEVC_SPS          0x41eu
-#define VCN_HEVC_BLOCK_SIZES  0x41fu
-#define VCN_HEVC_PPS          0x420u
-#define VCN_HEVC_SLICE        0x421u
-#define VCN_HEVC_SLICE_QP     0x422u
-#define VCN_PARSER_RESET      0x424u
-#define VCN_H264_PPS          0x429u
-#define VCN_H264_SLICE_QP     0x42au
-#define VCN_H264_DEBLOCK      0x42bu
-#define VCN_H264_HEIGHT       0x42fu
-#define VCN_PARSER_POSITION   0x430u
-#define VCN_VP9_FRAME         0x440u
-#define VCN_VP9_QUANT         0x441u
+#define VCN_READER_POSITION          0x28au
+#define VCN_READER_SIZE              0x28cu
+#define VCN_READER_START_CODE        0x28eu
+#define VCN_PARSER_EVENT             0x401u
+#define VCN_PARSER_CTRL              0x402u
+#define VCN_PARSER_STATUS            0x403u
+#define VCN_READER_CTRL              0x405u
+#define VCN_READER_STATUS            0x406u
+#define READER_READY                 0x3fc00000u
+#define VCN_PARSER_DONE              0x407u
+#define VCN_PARSER_PENDING           0x409u
+#define VCN_H264_PICTURE             0x40cu /* width in blocks << 8, CABAC */
+#define VCN_H264_SLICE               0x40du
+#define H264_SLICE_MBAFF             BIT(3)
+#define H264_SLICE_CABAC_INIT(n)     ((n) << 4)
+#define H264_SLICE_QP(n)             ((n) << 8)
+#define H264_SLICE_INDEX(n)          ((n) << 16)
+#define VCN_READER_RESET             0x41au
+#define VCN_PARSER_SIZE              0x41du
+#define VCN_HEVC_SPS                 0x41eu
+#define HEVC_SPS_DEPTH(n)            ((n) * 0x11u) /* above 8 bit, luma and chroma */
+#define HEVC_SPS_PCM                 BIT(10)
+#define HEVC_SPS_PCM_LUMA_BITS(n)    ((n) << 11)
+#define HEVC_SPS_PCM_CHROMA_BITS(n)  ((n) << 15)
+#define HEVC_SPS_AMP                 BIT(19)
+#define HEVC_SPS_DEPTH_INTRA(n)      ((n) << 20)
+#define HEVC_SPS_DEPTH_INTER(n)      ((n) << 23)
+#define VCN_HEVC_BLOCK_SIZES         0x41fu
+#define HEVC_CTB(n)                  (n)        /* log2, above 8 */
+#define HEVC_MIN_CB(n)               ((n) << 2) /* log2, above 8 */
+#define HEVC_MAX_TB(n)               ((n) << 4) /* log2, above 4 */
+#define HEVC_MIN_TB(n)               ((n) << 6) /* log2, above 4 */
+#define HEVC_PCM_MAX(n)              ((n) << 8)
+#define HEVC_PCM_MIN(n)              ((n) << 10)
+#define HEVC_TBS_IN_ROW(n)           ((n) << 12) /* log2 */
+#define HEVC_TBS_IN_CTB(n)           (0x8000u << (n))
+#define VCN_HEVC_PPS                 0x420u
+#define HEVC_PPS_SIGN_HIDING         BIT(0)
+#define HEVC_PPS_TRANSFORM_SKIP      BIT(1)
+#define HEVC_PPS_CU_QP_DELTA         BIT(2)
+#define HEVC_PPS_LOG2_QG(n)          ((n) << 3) /* in units of the smallest transform */
+#define HEVC_PPS_TRANSQUANT_BYPASS   BIT(16)
+#define HEVC_PPS_WPP                 BIT(17)
+#define HEVC_PPS_LOG2_CTB(n)         ((n) << 21)
+#define VCN_HEVC_SLICE               0x421u
+#define HEVC_SLICE_SAO(n)            ((n) << 2) /* 1 luma, 2 chroma */
+#define HEVC_SLICE_L0(n)             ((n) << 4) /* entries - 1 */
+#define HEVC_SLICE_L1(n)             ((n) << 8)
+#define HEVC_SLICE_MVD_L1_ZERO(n)    ((n) << 12)
+#define HEVC_SLICE_CABAC_INIT(n)     ((n) << 13)
+#define HEVC_SLICE_MERGE(n)          ((n) << 14)
+#define HEVC_SLICE_FILTER_ACROSS(n)  ((n) << 17)
+#define VCN_HEVC_SLICE_QP            0x422u
+#define VCN_PARSER_RESET             0x424u
+#define VCN_H264_PPS                 0x429u
+#define H264_PPS_DIRECT_8X8          BIT(1)
+#define H264_PPS_FIELD               BIT(2)
+#define H264_PPS_CB_QP(n)            (((n) & 31u) << 3)
+#define H264_PPS_CR_QP(n)            (((n) & 31u) << 8)
+#define H264_PPS_TRANSFORM_8X8       0x2001u
+#define H264_PPS_BUFFER_MODE(n)      ((n) << 24)
+#define VCN_H264_SLICE_QP            0x42au
+#define VCN_H264_DEBLOCK             0x42bu
+#define H264_DEBLOCK_ALPHA(n)        (((n) & 31u) << 21) /* offsets as in the standard */
+#define H264_DEBLOCK_BETA(n)         (((n) & 31u) << 25)
+#define H264_DEBLOCK_IDC(n)          ((n) << 30)
+#define VCN_H264_HEIGHT              0x42fu
+#define VCN_PARSER_POSITION          0x430u
+#define VCN_VP9_FRAME                0x440u
+#define VP9_FRAME_INTER              BIT(0)
+#define VP9_FRAME_INTRA_ONLY         BIT(1)
+#define VP9_FRAME_LAST_INTER         BIT(2) /* the last frame was no key frame */
+#define VP9_FRAME_PARALLEL           BIT(5)
+#define VP9_FRAME_SEGMENTS           BIT(6)
+#define VP9_FRAME_SEGMENT_MAP        BIT(7)
+#define VP9_FRAME_SEGMENT_TEMPORAL   BIT(8)
+#define VP9_FRAME_HIGH_PRECISION     BIT(9)
+#define VP9_FRAME_TX_MODE(n)         ((n) << 10)
+#define VP9_FRAME_REFERENCE_MODE(n)  ((n) << 13)
+#define VP9_FRAME_COMPOUND_FIRST(n)  ((n) << 15)
+#define VP9_FRAME_COMPOUND_SECOND(n) ((n) << 17)
+#define VP9_FRAME_COMPOUND_FIXED(n)  ((n) << 19)
+#define VP9_FRAME_SIGN_BIAS(n)       ((n) << 22)
+#define VP9_FRAME_INTERPOLATION(n)   ((n) << 25)
+#define VP9_FRAME_HAVE_MAP           BIT(28)
+#define VP9_FRAME_RESILIENT          BIT(29)
+#define VCN_VP9_QUANT                0x441u
+#define VP9_QUANT_LOSSLESS           BIT(0)
+#define VP9_QUANT_BASE(n)            ((n) << 8)
+#define VP9_QUANT_DEPTH(n)           ((n) << 16)
 
 /* Residual data and intra prediction. */
-#define VCN_RESIDUAL_EVENT   0x481u
-#define VCN_RESIDUAL_CTRL    0x482u
-#define RESIDUAL_TAKE_LISTS  BIT(9)
-#define VCN_RESIDUAL_STATUS  0x483u
-#define RESIDUAL_LISTS_TAKEN BIT(11)
-#define VCN_RESIDUAL_PITCH   0x484u
-#define VCN_RESIDUAL_FORMAT  0x485u
-#define VCN_RESIDUAL_SIZE    0x486u
-#define VCN_INTRA_MODE       0x487u
-#define VCN_RESIDUAL_SLICE   0x488u
-#define VCN_SCALING_DC0      0x48cu
-#define VCN_SCALING_DC1      0x48fu
+#define VCN_RESIDUAL_EVENT     0x481u
+#define VCN_RESIDUAL_CTRL      0x482u
+#define RESIDUAL_TAKE_LISTS    BIT(9)
+#define VCN_RESIDUAL_STATUS    0x483u
+#define RESIDUAL_LISTS_TAKEN   BIT(11)
+#define VCN_RESIDUAL_PITCH     0x484u
+#define VCN_RESIDUAL_FORMAT    0x485u
+#define HEVC_RESIDUAL_DEPTH(n) ((n) * 0x11u)
+#define HEVC_RESIDUAL_SCALING  BIT(8)
+#define VCN_RESIDUAL_SIZE      0x486u
+#define VCN_INTRA_MODE         0x487u
+#define INTRA_CONSTRAINED      BIT(0)
+#define HEVC_INTRA_CTB(log2)   (2u << (log2))
+#define HEVC_INTRA_SMOOTHING   BIT(8)
+#define VCN_RESIDUAL_SLICE     0x488u
+#define VCN_SCALING_DC0        0x48cu
+#define VCN_SCALING_DC1        0x48fu
 
 /* Prediction from other pictures. */
-#define VCN_INTER_EVENT     0x4c1u
-#define VCN_INTER_CTRL      0x4c2u
-#define VCN_INTER_STATUS    0x4c3u
-#define VCN_REF_SIZE_INDEX  0x4c4u
-#define VCN_REF_SIZE_DATA   0x4c5u
-#define VCN_INTER_PITCH     0x4c6u
-#define VCN_INTER_SIZE      0x4c8u
-#define VCN_INTER_LISTS     0x4c9u
-#define VCN_INTER_MODE      0x4cau
-#define VCN_INTER_BLOCKS    0x4cbu
-#define VCN_REF_TABLE       0x4cdu
-#define REF_TABLE_WEIGHTS   0x41u
-#define REF_TABLE_POCS      0x43u
-#define REF_TABLE_OFFSETS   0x45u
-#define VCN_REF_TABLE_INDEX 0x4ceu
-#define VCN_REF_TABLE_DATA  0x4cfu
-#define VCN_CUR_POC0        0x4d0u /* of the frame or the top field */
-#define VCN_CUR_POC1        0x4d1u /* of the bottom field */
-#define VCN_COL_POC0        0x4d2u /* of the picture that lends its motion */
-#define VCN_COL_POC1        0x4d3u
-#define VCN_COL_KIND        0x4d4u
-#define VCN_REF_LIST0       0x4d5u
-#define VCN_REF_LIST1       0x4e5u
+#define VCN_INTER_EVENT              0x4c1u
+#define VCN_INTER_CTRL               0x4c2u
+#define VCN_INTER_STATUS             0x4c3u
+#define VCN_REF_SIZE_INDEX           0x4c4u
+#define VCN_REF_SIZE_DATA            0x4c5u
+#define VCN_INTER_PITCH              0x4c6u
+#define VCN_INTER_SIZE               0x4c8u
+#define VCN_INTER_LISTS              0x4c9u
+#define INTER_WEIGHTS(n)             (n) /* 1 implicit, 3 explicit */
+#define INTER_L0(n)                  ((n) << 2)
+#define INTER_L1(n)                  ((n) << 8)
+#define INTER_TOP_FIELD              0x14000u
+#define INTER_BOTTOM_FIELD           0x18000u
+#define VCN_INTER_MODE               0x4cau
+#define HEVC_INTER_COL_L0            0x3000u /* list of the picture that lends its motion */
+#define HEVC_INTER_COL_L1            0x1000u
+#define HEVC_INTER_ONLY_PAST         BIT(14)
+#define HEVC_INTER_PARALLEL_MERGE(n) ((n) << 15) /* log2 */
+#define HEVC_INTER_MERGE(n)          ((n) << 21)
+#define H264_INTER_MBAFF             BIT(0)
+#define H264_INTER_IMPLICIT          BIT(8)
+#define H264_INTER_SPATIAL(n)        ((n) << 9)
+#define VCN_INTER_BLOCKS             0x4cbu
+#define VCN_REF_TABLE                0x4cdu
+#define REF_TABLE_WEIGHTS            0x41u
+#define REF_TABLE_POCS               0x43u
+#define REF_TABLE_OFFSETS            0x45u
+#define VCN_REF_TABLE_INDEX          0x4ceu
+#define VCN_REF_TABLE_DATA           0x4cfu
+#define VCN_CUR_POC0                 0x4d0u /* of the frame or the top field */
+#define VCN_CUR_POC1                 0x4d1u /* of the bottom field */
+#define VCN_COL_POC0                 0x4d2u /* of the picture that lends its motion */
+#define VCN_COL_POC1                 0x4d3u
+#define VCN_COL_KIND                 0x4d4u
+#define VCN_REF_LIST0                0x4d5u
+#define VCN_REF_LIST1                0x4e5u
 
 /* Motion vectors. */
 #define VCN_MV_EVENT       0x501u
@@ -387,9 +467,23 @@
 #define VCN_DEBLOCK_STATUS    0x543u
 #define VCN_DEBLOCK_SIZE      0x545u
 #define VCN_DEBLOCK_BLOCKS    0x549u
+#define DEBLOCK_COLS(n)       (((n) - 1u) << 4)
+#define DEBLOCK_ROWS(n)       (((n) - 1u) << 12)
+#define DEBLOCK_LOG2_CTB(n)   ((n) << 22) /* above 16 */
+#define DEBLOCK_LOG2_TBS(n)   ((n) << 24)
 #define VCN_DEBLOCK_SLICE     0x54au
 #define VCN_DEBLOCK_PUT       0x54cu /* an empty block */
 #define VCN_HEVC_DEBLOCK      0x550u
+#define DEBLOCK_CB_OFFSET(n)  ((n) & 31u)
+#define DEBLOCK_CR_OFFSET(n)  (((n) & 31u) << 5)
+#define DEBLOCK_BETA(n)       (((n) & 15u) << 10)
+#define DEBLOCK_TC(n)         (((n) & 15u) << 14)
+#define DEBLOCK_OFF           BIT(18)
+#define DEBLOCK_ACROSS_TILES  BIT(19)
+#define DEBLOCK_ACROSS_SLICES BIT(20)
+#define DEBLOCK_MIN_TB(n)     ((n) << 21)
+#define DEBLOCK_NOT_PCM       BIT(23)
+#define DEBLOCK_SAO(n)        ((n) << 24)
 #define VCN_FILTER_START      0x551u
 #define VCN_DEBLOCK_MODE      0x554u
 #define VCN_DEBLOCK_RESTART   0x558u

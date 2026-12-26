@@ -176,7 +176,7 @@ static void picture(volatile struct encoder *e, u32 w, u32 h, u32 p_picture)
     wr(VCN_MV_CTRL, 0x4010bu);
     wr(VCN_RESIDUAL_SIZE, 0x80000000u | (h << 16) | w);
     wr(VCN_RESIDUAL_FORMAT, 0);
-    wr(VCN_INTRA_MODE, e->misc[0] ? 1u : 0u);
+    wr(VCN_INTRA_MODE, e->misc[0] ? INTRA_CONSTRAINED : 0u);
     wr(VCN_RESIDUAL_SLICE, p_picture ? 2u : 4u);
     wr(VCN_UNKNOWN_49C, p_picture ? 0x1100u : 0x100u);
     wr(VCN_WRITER_SIZE, (h << 16) | w);
@@ -184,10 +184,11 @@ static void picture(volatile struct encoder *e, u32 w, u32 h, u32 p_picture)
     wr(VCN_ENC_SLICE_TYPE, p_picture ? 1u : 2u);
     wr(VCN_UNKNOWN_6C6, 1);
     wr(VCN_WRITER_MODE, 0x380u);
-    wr(VCN_DEBLOCK_BLOCKS, 0x200000u | ((mbh - 1u) << 12) | ((mbw - 1u) << 4));
-    wr(VCN_H264_ENC_DEBLOCK, (e->deblock[0] ? 0x300000u : 0x340000u) |
-                                 ((e->deblock[2] & 15u) << 14) | ((e->deblock[1] & 15u) << 10) |
-                                 ((e->deblock[4] & 31u) << 5) | (e->deblock[3] & 31u));
+    wr(VCN_DEBLOCK_BLOCKS, 0x200000u | DEBLOCK_ROWS(mbh) | DEBLOCK_COLS(mbw));
+    wr(VCN_H264_ENC_DEBLOCK, DEBLOCK_MIN_TB(1u) | DEBLOCK_ACROSS_SLICES |
+                                 (e->deblock[0] ? 0u : DEBLOCK_OFF) | DEBLOCK_TC(e->deblock[2]) |
+                                 DEBLOCK_BETA(e->deblock[1]) | DEBLOCK_CR_OFFSET(e->deblock[4]) |
+                                 DEBLOCK_CB_OFFSET(e->deblock[3]));
     wr(VCN_DEBLOCK_MODE, e->deblock[0] == 1u ? 8u : 0u);
     wr(VCN_DEBLOCK_SLICE, p_picture ? 0u : 2u);
     wr(VCN_RECON_FIELD, 0);
