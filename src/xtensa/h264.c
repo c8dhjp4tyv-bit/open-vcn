@@ -664,7 +664,7 @@ static int find_slice(struct slice *s)
 
 static void setup_deblock_size(void)
 {
-    wr(VCN_DEBLOCK_BLOCKS, 0x200000u | ((blocks_high() - 1u) << 12) | ((blocks_wide() - 1u) << 4));
+    wr(VCN_DEBLOCK_BLOCKS, 0x200000u | DEBLOCK_ROWS(blocks_high()) | DEBLOCK_COLS(blocks_wide()));
 }
 
 /* The engine wants the size before the rest of the first header is read. */
@@ -681,7 +681,7 @@ static void setup_size(void)
     wr(VCN_MV_BLOCKS, mbw * mbh);
     wr(VCN_INTER_PITCH, (h << 16) | job.dpb_pitch);
     wr(VCN_H264_PICTURE, (mbw << 8) | (pps & PPS_CABAC ? 1u : 0u));
-    wr(VCN_INTRA_MODE, pps & PPS_CONSTRAINED_INTRA ? 1u : 0u);
+    wr(VCN_INTRA_MODE, pps & PPS_CONSTRAINED_INTRA ? INTRA_CONSTRAINED : 0u);
 }
 
 /* The first part of slice_header() (7.3.3), up to what tells frame and field apart. */
@@ -865,10 +865,10 @@ static void setup_picture(void)
 
 static u32 inter_lists(const struct slice *s)
 {
-    u32 v = 0x04000000u | (list_len[0] << 2) | s->weights;
+    u32 v = 0x04000000u | INTER_L0(list_len[0]) | INTER_WEIGHTS(s->weights);
 
-    v |= pic.part == FRAME ? 0u : pic.part == TOP ? 0x14000u : 0x18000u;
-    return s->type == SLICE_B ? v | (list_len[1] << 8) : v;
+    v |= pic.part == FRAME ? 0u : pic.part == TOP ? INTER_TOP_FIELD : INTER_BOTTOM_FIELD;
+    return s->type == SLICE_B ? v | INTER_L1(list_len[1]) : v;
 }
 
 /* Where the reference pictures are, which entry of the lists is which picture, and the
@@ -938,8 +938,9 @@ static void setup_slice(const struct slice *s)
     if (b)
         wr(VCN_MV_COL_BLOCK, (motion.next << 14) | motion.at);
     wr(VCN_DEBLOCK_SLICE, s->type | (pic.part << 3) | (pic.mbaff ? 0x40u : 0u));
-    wr(VCN_H264_SLICE, (s->index << 16) | (s->qp << 8) | 0x40u | (s->cabac_init << 4) |
-                           (pic.mbaff ? 8u : 0u) | s->type);
+    wr(VCN_H264_SLICE, H264_SLICE_INDEX(s->index) | H264_SLICE_QP(s->qp) | 0x40u |
+                           H264_SLICE_CABAC_INIT(s->cabac_init) |
+                           (pic.mbaff ? H264_SLICE_MBAFF : 0u) | s->type);
     wr(VCN_RESIDUAL_SLICE, pic.mbaff ? 1u : 0u);
 }
 
@@ -959,12 +960,13 @@ static void setup_started_slice(const struct slice *s)
 {
     u32 pps = job.avc[AVC_PPS], b = s->type == SLICE_B;
 
-    wr(VCN_H264_PPS, 0x00bf4000u | (job.avc[AVC_SPS] & SPS_DIRECT_8X8 ? 2u : 0u) |
-                         (entropy_mode() << 24) | ((avc8(AVC_CB_QP) & 31u) << 3) |
-                         ((avc8(AVC_CR_QP) & 31u) << 8) | (pps & PPS_T8X8 ? 0x2001u : 0u) |
-                         (pic.part ? 4u : 0u));
-    wr(VCN_H264_DEBLOCK, (s->no_deblock << 30) | (((u32)(s->beta * 2) & 31u) << 25) |
-                             (((u32)(s->alpha * 2) & 31u) << 21));
+    wr(VCN_H264_PPS, 0x00bf4000u | (job.avc[AVC_SPS] & SPS_DIRECT_8X8 ? H264_PPS_DIRECT_8X8 : 0u) |
+                         H264_PPS_BUFFER_MODE(entropy_mode()) | H264_PPS_CB_QP(avc8(AVC_CB_QP)) |
+                         H264_PPS_CR_QP(avc8(AVC_CR_QP)) |
+                         (pps & PPS_T8X8 ? H264_PPS_TRANSFORM_8X8 : 0u) |
+                         (pic.part ? H264_PPS_FIELD : 0u));
+    wr(VCN_H264_DEBLOCK, H264_DEBLOCK_IDC(s->no_deblock) | H264_DEBLOCK_BETA((u32)(s->beta * 2)) |
+                             H264_DEBLOCK_ALPHA((u32)(s->alpha * 2)));
     wr(VCN_H264_SLICE_QP, 0x40000u | (s->qp << 12) | list_len[0] | (b ? list_len[1] << 6 : 0u));
     wr(VCN_INTER_LISTS, inter_lists(s));
     if (s->index == 0u)
@@ -973,8 +975,8 @@ static void setup_started_slice(const struct slice *s)
        b ? motion.source : 0x1eu | (pic.part ? 0x20u : 0u) | (pic.mbaff ? 1u : 0u));
     setup_weights(s);
     wr(VCN_INTER_MODE, s->denom |
-                           (((job.avc[AVC_PPS] >> PPS_WEIGHT_B_SHIFT) & 3u) == 2u ? 0x100u : 0u) |
-                           (s->spatial << 9) | (pic.mbaff ? 1u : 0u));
+                           (((pps >> PPS_WEIGHT_B_SHIFT) & 3u) == 2u ? H264_INTER_IMPLICIT : 0u) |
+                           H264_INTER_SPATIAL(s->spatial) | (pic.mbaff ? H264_INTER_MBAFF : 0u));
     wr(VCN_CUR_POC0, poc_word(job.avc[AVC_POC]));
     wr(VCN_CUR_POC1, poc_word(job.avc[AVC_POC + 1u]));
     if (b) {

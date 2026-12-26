@@ -218,7 +218,8 @@ static void picture(volatile struct encoder *e, const struct shape *s)
     wr(VCN_RESIDUAL_SIZE, 0x80000000u | size);
     wr(VCN_RESIDUAL_FORMAT,
        (s->ten ? 0x22u : 0u) | (s->amp ? 0x200u : 0u)); /* bits above 8: luma, chroma */
-    wr(VCN_INTRA_MODE, 0x80u | (e->misc[2] ? 0x100u : 0u) | (e->misc[3] ? 1u : 0u));
+    wr(VCN_INTRA_MODE, HEVC_INTRA_CTB(6) | (e->misc[2] ? HEVC_INTRA_SMOOTHING : 0u) |
+                           (e->misc[3] ? INTRA_CONSTRAINED : 0u));
     wr(VCN_RESIDUAL_SLICE, s->p ? 0x50010042u : 0x50010044u);
     wr(VCN_UNKNOWN_49C, s->slots << 16);
     wr(VCN_WRITER_SIZE, size);
@@ -228,10 +229,12 @@ static void picture(volatile struct encoder *e, const struct shape *s)
     wr(VCN_ENC_SLICE_TYPE, (s->p ? 0x14001u : 0x14002u) | (s->sao ? 12u : 0u));
     wr(VCN_UNKNOWN_6C6, 1);
     wr(VCN_WRITER_MODE, 0x380u);
-    wr(VCN_DEBLOCK_BLOCKS, 0x4a00000u | ((s->rows - 1u) << 12) | ((s->cols - 1u) << 4));
-    wr(VCN_HEVC_DEBLOCK, (e->deblock[0] ? 0x100000u : 0u) | (no_filter ? 0x40000u : 0u) |
-                             ((e->deblock[3] & 15u) << 14) | ((e->deblock[2] & 15u) << 10) |
-                             ((e->deblock[5] & 31u) << 5) | (e->deblock[4] & 31u));
+    wr(VCN_DEBLOCK_BLOCKS, 0x200000u | DEBLOCK_LOG2_TBS(4u) | DEBLOCK_LOG2_CTB(2u) |
+                               DEBLOCK_ROWS(s->rows) | DEBLOCK_COLS(s->cols));
+    wr(VCN_HEVC_DEBLOCK, (e->deblock[0] ? DEBLOCK_ACROSS_SLICES : 0u) |
+                             (no_filter ? DEBLOCK_OFF : 0u) | DEBLOCK_TC(e->deblock[3]) |
+                             DEBLOCK_BETA(e->deblock[2]) | DEBLOCK_CR_OFFSET(e->deblock[5]) |
+                             DEBLOCK_CB_OFFSET(e->deblock[4]));
     wr(VCN_DEBLOCK_SLICE, 0);
     wr(VCN_DEBLOCK_MODE, (no_filter ? 0x10u : 0u) | (s->sao ? 0u : 0x20u));
     set_filter_size(s->w >> 3, s->h >> 2);
