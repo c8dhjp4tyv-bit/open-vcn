@@ -3,7 +3,7 @@
  * packets Mesa sends.  Modes are those of run_jobs; MOCK=1 needs no hardware
  * and only shows what the firmware does.
  * usage: run_enc <fw> <in.nv12> <trace|/dev/null> <out.h264|out.h265> w=640 h=480 n=8 [option=value...] */
-#include "xtemu.h"
+#include "ports.h"
 #include <stdlib.h>
 #include <string.h>
 #include <fcntl.h>
@@ -62,9 +62,8 @@ static int rd(struct vcn *v, uint32_t r, uint32_t *x)               /* VER: pret
 {
     const char *ver = r == 0x5c9u ? getenv("VER") : NULL;
 
-    (void)v;
     if (ver) *x = (uint32_t)strtoul(ver, NULL, 0);
-    return ver != NULL;
+    return ver != NULL || (mock && ports_rd(v, r, x));
 }
 
 static uint32_t align(uint32_t v, uint32_t a) { return (v + a - 1) & ~(a - 1); }
