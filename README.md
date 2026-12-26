@@ -18,6 +18,7 @@ Experimental. It works on the PlayStation 5 Slim, the only device it has been te
 ### Documentation
 
 - [How the engine works](docs/engine.md): registers, decoding, encoding, differences between cards
+- [Registers](src/xtensa/vcn_regs.h): their numbers and names
 - [Encoding results](docs/encoding.md): comparison with AMD's firmware on the PS5
 
 ## What is it?
@@ -79,6 +80,13 @@ This boots the firmware in an emulator. You do not need a console or an AMD card
 make emu-test
 ```
 
+A change that should not alter what the firmware does can be checked the same way. This runs two
+builds over test streams, with a stand-in for the engine, and compares every register they write:
+
+```bash
+scripts/compare_fw.sh old.bin out/open_vcn.bin *.job
+```
+
 ## Running it on a PS5
 
 > [!WARNING]
@@ -114,6 +122,7 @@ another VCN 2 card, even if it does not work.
 
 - Run `make emu-test` before you send a change, and say which hardware you tried it on.
 - Never add AMD firmware, disassembly or register recordings to the repository.
+- [CONTRIBUTING.md](CONTRIBUTING.md) has the rules for names, style and commits.
 
 ## Where it comes from
 
