@@ -6,9 +6,12 @@
 /* Motion search: how many candidates to try and how far to refine. */
 static void motion_search(volatile struct encoder *e, u32 w, u32 h)
 {
-    static const struct { u32 r[9]; } presets[2] = {
-        { { 0x404017e, 0x4041010, 0x180e6840, 0, 0x7e0000, 0x9001807e, 1 } },          /* speed; what AMD has for balance is slower and worse */
-        { { 0x4040000, 0x4042424, 0x000e6840, 0x100000, 0x700000, 0x90010070, 0 } },   /* quality */
+    static const struct {
+        u32 r[9];
+    } presets[2] = {
+        { { 0x404017e, 0x4041010, 0x180e6840, 0, 0x7e0000, 0x9001807e,
+            1 } }, /* speed; what AMD has for balance is slower and worse */
+        { { 0x4040000, 0x4042424, 0x000e6840, 0x100000, 0x700000, 0x90010070, 0 } }, /* quality */
     };
     const u32 *p = presets[e->preset >= 2u].r;
 
@@ -49,50 +52,31 @@ static void line_buffers(volatile struct encoder *e, u32 w, u32 p_picture)
         { VCN_LINE_D(1), 0x1000000 },
     };
     static const struct setting fixed_b[] = {
-        { VCN_LINE_D_SIZE(0), 0x2804 },
-        { VCN_LINE_C(2), 0xa000000 },
-        { VCN_LINE_C_SIZE(2), 0xa04 },
-        { VCN_LINE_C(3), 0xa0000a0 },
+        { VCN_LINE_D_SIZE(0), 0x2804 }, { VCN_LINE_C(2), 0xa000000 },
+        { VCN_LINE_C_SIZE(2), 0xa04 },  { VCN_LINE_C(3), 0xa0000a0 },
         { VCN_LINE_C_SIZE(3), 0xa04 },
     };
     static const struct setting fixed_c[] = {
-        { VCN_LINE_E(0), 0x140101c8 },
-        { VCN_LINE_E_SIZE(0), 0x286 },
-        { VCN_LINE_G(3), 0x22010000 },
-        { VCN_LINE_G_SIZE(3), 0x446 },
-        { VCN_LINE_G(4), 0x14010088 },
-        { VCN_LINE_G_SIZE(4), 0x286 },
+        { VCN_LINE_E(0), 0x140101c8 }, { VCN_LINE_E_SIZE(0), 0x286 }, { VCN_LINE_G(3), 0x22010000 },
+        { VCN_LINE_G_SIZE(3), 0x446 }, { VCN_LINE_G(4), 0x14010088 }, { VCN_LINE_G_SIZE(4), 0x286 },
     };
     static const struct setting fixed_d[] = {
-        { VCN_LINE_C(4), 0x4010218 },
-        { VCN_LINE_C_SIZE(4), 0x206 },
-        { VCN_LINE_C(5), 0x2010258 },
-        { VCN_LINE_C_SIZE(5), 0x86 },
-        { VCN_LINE_C(6), 0x2010268 },
-        { VCN_LINE_C_SIZE(6), 0x86 },
+        { VCN_LINE_C(4), 0x4010218 }, { VCN_LINE_C_SIZE(4), 0x206 }, { VCN_LINE_C(5), 0x2010258 },
+        { VCN_LINE_C_SIZE(5), 0x86 }, { VCN_LINE_C(6), 0x2010268 },  { VCN_LINE_C_SIZE(6), 0x86 },
     };
     static const struct setting fixed_e[] = {
-        { VCN_LINE_G(5), 0x40100d8 },
-        { VCN_LINE_G_SIZE(5), 0x206 },
-        { VCN_LINE_G(6), 0x2010118 },
-        { VCN_LINE_G_SIZE(6), 0x86 },
-        { VCN_LINE_G(7), 0x2010128 },
-        { VCN_LINE_G_SIZE(7), 0x86 },
+        { VCN_LINE_G(5), 0x40100d8 }, { VCN_LINE_G_SIZE(5), 0x206 }, { VCN_LINE_G(6), 0x2010118 },
+        { VCN_LINE_G_SIZE(6), 0x86 }, { VCN_LINE_G(7), 0x2010128 },  { VCN_LINE_G_SIZE(7), 0x86 },
     };
     static const struct setting search_a[] = {
-        { VCN_LINE_A_SIZE(0), 0x1c002 },
-        { VCN_LINE_C(0), 0x10000278 },
-        { VCN_LINE_C_SIZE(0), 0x7003 },
-        { VCN_LINE_C(1), 0x10000978 },
+        { VCN_LINE_A_SIZE(0), 0x1c002 }, { VCN_LINE_C(0), 0x10000278 },
+        { VCN_LINE_C_SIZE(0), 0x7003 },  { VCN_LINE_C(1), 0x10000978 },
         { VCN_LINE_C_SIZE(1), 0x7003 },
     };
     static const struct setting search_b[] = {
-        { VCN_LINE_H(0), 0x20000000 },
-        { VCN_LINE_H_SIZE(0), 0x1c002 },
-        { VCN_LINE_H(1), 0x10001c00 },
-        { VCN_LINE_H_SIZE(1), 0x1507003 },
-        { VCN_LINE_E(1), 0x15011078 },
-        { VCN_LINE_E_SIZE(1), 0x2a6 },
+        { VCN_LINE_H(0), 0x20000000 }, { VCN_LINE_H_SIZE(0), 0x1c002 },
+        { VCN_LINE_H(1), 0x10001c00 }, { VCN_LINE_H_SIZE(1), 0x1507003 },
+        { VCN_LINE_E(1), 0x15011078 }, { VCN_LINE_E_SIZE(1), 0x2a6 },
     };
     u32 mbw = w >> 4, w8 = w >> 3, w3 = 3u * w8, end;
 
@@ -151,12 +135,9 @@ static void picture(volatile struct encoder *e, u32 w, u32 h, u32 p_picture)
         { VCN_BUFFER_MAP_50E, 0x2311 },
     };
     static const struct setting credits_p[] = {
-        { VCN_UNKNOWN_686, 0x146830 },
-        { VCN_UNKNOWN_687, 0xaa9 },
-        { VCN_UNKNOWN_697, 0x44000 },
-        { VCN_BUFFER_MAP_4C7, 0x323534 },
-        { VCN_UNKNOWN_4F9, 0x3029 },
-        { VCN_BUFFER_MAP_4FA, 0x212000 },
+        { VCN_UNKNOWN_686, 0x146830 }, { VCN_UNKNOWN_687, 0xaa9 },
+        { VCN_UNKNOWN_697, 0x44000 },  { VCN_BUFFER_MAP_4C7, 0x323534 },
+        { VCN_UNKNOWN_4F9, 0x3029 },   { VCN_BUFFER_MAP_4FA, 0x212000 },
     };
     static const struct setting credits_b[] = {
         { VCN_BUFFER_MAP_489, 0x36000300 },
@@ -178,12 +159,8 @@ static void picture(volatile struct encoder *e, u32 w, u32 h, u32 p_picture)
         { VCN_UNKNOWN_1A1, 0 },
     };
     static const struct setting clear_b[] = {
-        { VCN_SEARCH_TABLE_INDEX, 0 },
-        { VCN_SEARCH_TABLE_DATA, 0 },
-        { VCN_UNKNOWN_6D8, 0 },
-        { VCN_UNKNOWN_4A3, 0 },
-        { VCN_SEARCH_LIMIT_INDEX, 0 },
-        { VCN_SEARCH_LIMIT_DATA, 0 },
+        { VCN_SEARCH_TABLE_INDEX, 0 }, { VCN_SEARCH_TABLE_DATA, 0 },  { VCN_UNKNOWN_6D8, 0 },
+        { VCN_UNKNOWN_4A3, 0 },        { VCN_SEARCH_LIMIT_INDEX, 0 }, { VCN_SEARCH_LIMIT_DATA, 0 },
         { VCN_UNKNOWN_552, 0 },
     };
     u32 mbw = w >> 4, mbh = h >> 4, cabac = e->misc[1], i;
@@ -208,8 +185,9 @@ static void picture(volatile struct encoder *e, u32 w, u32 h, u32 p_picture)
     wr(VCN_UNKNOWN_6C6, 1);
     wr(VCN_WRITER_MODE, 0x380u);
     wr(VCN_DEBLOCK_BLOCKS, 0x200000u | ((mbh - 1u) << 12) | ((mbw - 1u) << 4));
-    wr(VCN_H264_ENC_DEBLOCK, (e->deblock[0] ? 0x300000u : 0x340000u) | ((e->deblock[2] & 15u) << 14) | ((e->deblock[1] & 15u) << 10) |
-               ((e->deblock[4] & 31u) << 5) | (e->deblock[3] & 31u));
+    wr(VCN_H264_ENC_DEBLOCK, (e->deblock[0] ? 0x300000u : 0x340000u) |
+                                 ((e->deblock[2] & 15u) << 14) | ((e->deblock[1] & 15u) << 10) |
+                                 ((e->deblock[4] & 31u) << 5) | (e->deblock[3] & 31u));
     wr(VCN_DEBLOCK_MODE, e->deblock[0] == 1u ? 8u : 0u);
     wr(VCN_DEBLOCK_SLICE, p_picture ? 0u : 2u);
     wr(VCN_RECON_FIELD, 0);
@@ -218,7 +196,7 @@ static void picture(volatile struct encoder *e, u32 w, u32 h, u32 p_picture)
         motion_search(e, w, h);
 
     wr(VCN_BUFFER_CTRL, encoder_is_22() ? 0x80100u : 0x100u);
-    buffer(VCN_BUFFER_CREDITS(0), 0x00f215c8u);             /* ? */
+    buffer(VCN_BUFFER_CREDITS(0), 0x00f215c8u); /* ? */
     buffer(VCN_BUFFER_CREDITS(1), 0x0ea30c41u);
     buffer(VCN_BUFFER_CREDITS(2), 0x13182dacu);
     SET(credits_a);
@@ -229,7 +207,7 @@ static void picture(volatile struct encoder *e, u32 w, u32 h, u32 p_picture)
     buffer(VCN_BUFFER_CREDITS(5), 0x3ccb1c19u);
     wr(VCN_UNKNOWN_2CE, 0x9515u);
     line_buffers(e, w, p_picture);
-    for (i = 0; i < 52u; i += 4u) {     /* cost of a bit for each QP, four to a word */
+    for (i = 0; i < 52u; i += 4u) { /* cost of a bit for each QP, four to a word */
         u32 k, v = 0;
 
         for (k = 0; k < 4u; k++) {
@@ -245,7 +223,10 @@ static void picture(volatile struct encoder *e, u32 w, u32 h, u32 p_picture)
     wr(VCN_H264_ENC_WIDTH, 0xa0140000u | (mbw - 1u));
     wr(VCN_UNKNOWN_184, 0);
     /* a stripe of intra blocks that moves on with each picture */
-    wr(VCN_H264_ENC_REFRESH, e->refresh[0] && e->refresh[2] ? (e->refresh[0] & 3u) | ((e->refresh[1] & 0x1ffu) << 2) | (((e->refresh[2] - 1u) & 0x1ffu) << 11) : 0u);
+    wr(VCN_H264_ENC_REFRESH, e->refresh[0] && e->refresh[2]
+                                 ? (e->refresh[0] & 3u) | ((e->refresh[1] & 0x1ffu) << 2) |
+                                       (((e->refresh[2] - 1u) & 0x1ffu) << 11)
+                                 : 0u);
     if (input_is_rgb(e)) {
         color_begin(e);
         wr(VCN_ACTIVITY_CTRL, 0x20f84215u | (((mbh - 1u) & 3u) << 15));
@@ -315,7 +296,8 @@ static int acceptable(volatile struct encoder *e, u32 limit)
 {
     u32 w = e->init[1], h = e->init[2];
 
-    return w >= 128u && h >= 16u && w <= 4096u && h <= 4096u && !((w | h) & 15u) && encoder_accepts(e, limit);
+    return w >= 128u && h >= 16u && w <= 4096u && h <= 4096u && !((w | h) & 15u) &&
+           encoder_accepts(e, limit);
 }
 
 /* On the PS5 the engine stops at the second block of the next slice of a P picture,
@@ -323,20 +305,25 @@ static int acceptable(volatile struct encoder *e, u32 limit)
  * picture. */
 static int end_slice(u32 blocks)
 {
-    return wait_idle(VCN_H264_ENC_STATUS, 0x80000000u) & flush(0x5090000u | (blocks & 1u ? 0x40000000u : 0u)) &
-           flush(0x4020000u) & flush(0x4020000u) & wait_idle(MDM_ENC_PIPE_BUSY, BUSY_PIPE);
+    return wait_idle(VCN_H264_ENC_STATUS, 0x80000000u) &
+           flush(0x5090000u | (blocks & 1u ? 0x40000000u : 0u)) & flush(0x4020000u) &
+           flush(0x4020000u) & wait_idle(MDM_ENC_PIPE_BUSY, BUSY_PIPE);
 }
 
 /* Units that the encoder needs, and those for the motion search. */
-#define CLOCKS (SUVD_SIT | SUVD_SCM | SUVD_SDB | SUVD_SIT_HEVC | SUVD_SCM_HEVC | \
-                SUVD_SDB_H264 | SUVD_ENT | SUVD_SIT_HEVC_ENC | SUVD_SITE | SUVD_EFC)
+#define CLOCKS                                                                                     \
+    (SUVD_SIT | SUVD_SCM | SUVD_SDB | SUVD_SIT_HEVC | SUVD_SCM_HEVC | SUVD_SDB_H264 | SUVD_ENT |   \
+     SUVD_SIT_HEVC_ENC | SUVD_SITE | SUVD_EFC)
 #define CLOCKS_SEARCH (SUVD_SMP | SUVD_IME)
 
 int h264_encode(volatile struct encoder *e, u32 vmid, u32 qp, struct encoder_result *r)
 {
-    u32 w = e->init[1], h = e->init[2], p_picture = e->picture[0] == PICTURE_P, mbw = w >> 4, mbh = h >> 4;
-    u32 blocks = mbw * mbh, position, start, i, rgb = (u32)input_is_rgb(e), loaded, ahead, count, older, busy = rgb ? BUSY_FETCH | BUSY_EFC : BUSY_FETCH, first = 0, end = 0;
-    u32 per_slice = e->slices[0] == 0u && e->slices[1] >= 4u ? e->slices[1] : blocks, limit = encoder_limit(e);
+    u32 w = e->init[1], h = e->init[2], p_picture = e->picture[0] == PICTURE_P, mbw = w >> 4,
+        mbh = h >> 4;
+    u32 blocks = mbw * mbh, position, start, i, rgb = (u32)input_is_rgb(e), loaded, ahead, count,
+        older, busy = rgb ? BUSY_FETCH | BUSY_EFC : BUSY_FETCH, first = 0, end = 0;
+    u32 per_slice = e->slices[0] == 0u && e->slices[1] >= 4u ? e->slices[1] : blocks,
+        limit = encoder_limit(e);
     u32 apart = p_picture && rd(UVD_VERSION) == VERSION_PS5;
     int ok;
 
@@ -347,18 +334,22 @@ int h264_encode(volatile struct encoder *e, u32 vmid, u32 qp, struct encoder_res
     if (blocks % per_slice && blocks % per_slice < 3u)
         per_slice = blocks;
     start_qp_map(e);
-    encoder_begin(CODEC_H264 | CODEC_ENCODE, p_picture ? ~(CLOCKS | CLOCKS_SEARCH) : ~CLOCKS, e->misc[1] ? 0x80u : 0u);
+    encoder_begin(CODEC_H264 | CODEC_ENCODE, p_picture ? ~(CLOCKS | CLOCKS_SEARCH) : ~CLOCKS,
+                  e->misc[1] ? 0x80u : 0u);
     encoder_surfaces(e, p_picture, limit);
     picture(e, w, h, p_picture);
 
     ok = wait_idle(MDM_ENC_PIPE_BUSY, BUSY_ANY) & wait_idle(VCN_MEM_BUSY, 2u);
     position = ((mbh - 1u) << 9) | (mbw - 1u);
     /* with ACTIVITY_ON the engine changes the QP by itself */
-    wr(VCN_ACTIVITY_CTRL, (rgb ? 0x20184215u : 0x184215u) | (e->quality[0] ? ACTIVITY_ON : 0u) | (((mbh - 1u) & 3u) << 15));
+    wr(VCN_ACTIVITY_CTRL, (rgb ? 0x20184215u : 0x184215u) | (e->quality[0] ? ACTIVITY_ON : 0u) |
+                              (((mbh - 1u) & 3u) << 15));
     if (rgb)
         ok &= wait_idle(VCN_EFC_BUSY, ~0u);
-    table(VCN_SURFACE_ENC_PADDING, ((e->init[4] & 15u) << 22) | ((e->init[3] >> 3 & 1u) << 18) | position);
-    table(VCN_SURFACE_ENC_SIZE, (rgb ? 0x4a00000u : 0xa00000u) | (rgb && e->output[2] ? 0x1000000u : 0u) | position);
+    table(VCN_SURFACE_ENC_PADDING,
+          ((e->init[4] & 15u) << 22) | ((e->init[3] >> 3 & 1u) << 18) | position);
+    table(VCN_SURFACE_ENC_SIZE,
+          (rgb ? 0x4a00000u : 0xa00000u) | (rgb && e->output[2] ? 0x1000000u : 0u) | position);
     if (rgb) {
         input_layout(e);
         table(VCN_SURFACE_UNKNOWN(0x25), 0);
@@ -368,7 +359,7 @@ int h264_encode(volatile struct encoder *e, u32 vmid, u32 qp, struct encoder_res
     table(VCN_SURFACE_UNKNOWN(0x17), 0x3e0740u);
     wr(VCN_FETCH, 0x80000000u);
     ok &= wait_idle(MDM_ENC_PIPE_BUSY, busy);
-    if (rgb) {                          /* the colours take one more step */
+    if (rgb) { /* the colours take one more step */
         wr(VCN_FETCH, 0x4000003u);
         ok &= wait_idle(MDM_ENC_PIPE_BUSY, busy);
     }
@@ -400,18 +391,19 @@ int h264_encode(volatile struct encoder *e, u32 vmid, u32 qp, struct encoder_res
                 break;
             }
         }
-        (void)rd(VCN_H264_ENC_START);               /* the last start has arrived; ports do not wait for it */
-        enc_select(0);                  /* waits while three blocks are under way */
-        (void)enc_wait(0);              /* bits so far */
-        (void)enc_wait(0);              /* bit 0: last block of the slice */
+        (void)rd(VCN_H264_ENC_START); /* the last start has arrived; ports do not wait for it */
+        enc_select(0);                /* waits while three blocks are under way */
+        (void)enc_wait(0);            /* bits so far */
+        (void)enc_wait(0);            /* bit 0: last block of the slice */
         wr(VCN_H264_ENC_BLOCK_QP, block_qp(qp, i, 0) << 6);
         count = loaded - i == ahead ? group(loaded, mbw, rgb) : 0u;
         older = p_picture && (i & 7u) == 0u;
         loaded += count;
-        wr(VCN_H264_ENC_WAIT, BUSY_PIPE | (count ? BUSY_RD_CUR : 0u) | (count && rgb ? BUSY_EFC : 0u) | (older ? BUSY_RD_REF : 0u));
+        wr(VCN_H264_ENC_WAIT, BUSY_PIPE | (count ? BUSY_RD_CUR : 0u) |
+                                  (count && rgb ? BUSY_EFC : 0u) | (older ? BUSY_RD_REF : 0u));
         if (count || older)
             wr(VCN_H264_ENC_FETCH, fetch(i, mbw, count, older));
-        if (i == first + 2u && !(first && apart)) {     /* now the slice before is written */
+        if (i == first + 2u && !(first && apart)) { /* now the slice before is written */
             if (first)
                 fill_byte();
             ok &= write_header(e, header_gap, first, (int)block_qp(qp, first, 0) - 26);

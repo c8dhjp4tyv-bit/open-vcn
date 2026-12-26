@@ -1,0 +1,16 @@
+# The style of the Linux kernel with 4 spaces and 100 columns.
+BasedOnStyle: LLVM
+IndentWidth: 4
+ColumnLimit: 100
+BreakBeforeBraces: Linux
+AllowShortFunctionsOnASingleLine: All
+AllowShortCaseLabelsOnASingleLine: true
+AllowShortEnumsOnASingleLine: true
+AlignConsecutiveMacros: AcrossEmptyLines
+AlignEscapedNewlines: Right
+AlignTrailingComments: true
+SpacesBeforeTrailingComments: 2
+Cpp11BracedListStyle: false
+IndentCaseLabels: false
+SortIncludes: Never
+ReflowComments: false

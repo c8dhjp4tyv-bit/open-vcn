@@ -5,35 +5,34 @@
 #include "vcn.h"
 
 /* Core ports: syntax elements, slice and block events. */
-#define PORT_UE                 0u
-#define PORT_SE                 1u
-#define PORT_U(n)               (((n) << 8) | 2u)
-#define PORT_NAL_READY          4u
-#define PORT_CABAC_START        6u
-#define PORT_BYTE               0x800u          /* next byte of the data as it is */
+#define PORT_UE          0u
+#define PORT_SE          1u
+#define PORT_U(n)        (((n) << 8) | 2u)
+#define PORT_NAL_READY   4u
+#define PORT_CABAC_START 6u
+#define PORT_BYTE        0x800u /* next byte of the data as it is */
 /* A block starts in two steps: say which one comes next, then name what is around it. */
-#define PORT_NEXT_BLOCK_VP9(x, y, next)   (((next) << 24) | ((y) << 16) | ((x) << 8) | 8u)
-#define PORT_NEXT_BLOCK_HEVC(x, y, next)  (((next) << 24) | ((y) << 16) | ((x) << 8) | 9u)
-#define PORT_START_BLOCK        0xau
-#define BLOCK_NUMBER(n)         ((n) << 8)
-#define BLOCK_TILE_TOP          BIT(14)         /* first row of the tile */
-#define BLOCK_TILE_BOTTOM       BIT(15)         /* last row of the tile */
-#define BLOCK_NEXT_BELOW        BIT(16)         /* the next block is not in row 0 */
-#define BLOCK_HAS_LEFT          BIT(20)
-#define BLOCK_HAS_ABOVE         BIT(21)
-#define BLOCK_HAS_ABOVE_RIGHT   BIT(22)
-#define BLOCK_HAS_ABOVE_LEFT    BIT(23)
-#define BLOCK_PICTURE_LEFT      BIT(26)
-#define BLOCK_PICTURE_TOP       BIT(27)
-#define BLOCK_BEFORE_TILE       BIT(28)         /* another tile is to the right */
-#define BLOCK_AFTER_TILE        BIT(29)         /* another tile is to the left */
-#define BLOCK_TILE_START        BIT(30)
-#define BLOCK_SLICE_START       BIT(31)
+#define PORT_NEXT_BLOCK_VP9(x, y, next)  (((next) << 24) | ((y) << 16) | ((x) << 8) | 8u)
+#define PORT_NEXT_BLOCK_HEVC(x, y, next) (((next) << 24) | ((y) << 16) | ((x) << 8) | 9u)
+#define PORT_START_BLOCK                 0xau
+#define BLOCK_NUMBER(n)                  ((n) << 8)
+#define BLOCK_TILE_TOP                   BIT(14) /* first row of the tile */
+#define BLOCK_TILE_BOTTOM                BIT(15) /* last row of the tile */
+#define BLOCK_NEXT_BELOW                 BIT(16) /* the next block is not in row 0 */
+#define BLOCK_HAS_LEFT                   BIT(20)
+#define BLOCK_HAS_ABOVE                  BIT(21)
+#define BLOCK_HAS_ABOVE_RIGHT            BIT(22)
+#define BLOCK_HAS_ABOVE_LEFT             BIT(23)
+#define BLOCK_PICTURE_LEFT               BIT(26)
+#define BLOCK_PICTURE_TOP                BIT(27)
+#define BLOCK_BEFORE_TILE                BIT(28) /* another tile is to the right */
+#define BLOCK_AFTER_TILE                 BIT(29) /* another tile is to the left */
+#define BLOCK_TILE_START                 BIT(30)
+#define BLOCK_SLICE_START                BIT(31)
 
 static inline u32 ue(void) { return vcpu_port(PORT_UE, 0); }
 static inline u32 se(void) { return vcpu_port(PORT_SE, 0); }
 static inline u32 u(u32 n) { return vcpu_port(PORT_U(n), 0); }
-
 
 void begin_common(u32 codec, u32 suvd_gate);
 void clocks_ready(void);
