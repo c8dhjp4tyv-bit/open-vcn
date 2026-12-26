@@ -15,6 +15,7 @@ compare() {
     for side in old new; do
         # without the reads, which depend on speed, and the addresses of the code
         MOCK=1 "$run" "${!side}" "$1" "$name.t" /dev/null | tail -n 1 > "$name.$side"
+        if [ ! -s "$name.t" ]; then echo "FAILED: $1"; rm -f "$name".*; return; fi
         sed -E '/^R /d; s/ ?(@|pc=)[0-9a-f]+//' "$name.t" >> "$name.$side"
         rm -f "$name.t"
     done
@@ -23,6 +24,6 @@ compare() {
 }
 export -f compare
 printf '%s\0' "$@" | xargs -0 -P "$(nproc)" -I{} bash -c 'compare "$1"' _ {} > "$tmp/result"
-grep DIFFERENT "$tmp/result"
+grep -v ^same "$tmp/result"
 echo "$(grep -c ^same "$tmp/result") of $# the same"
-! grep -q DIFFERENT "$tmp/result"
+[ "$(grep -c ^same "$tmp/result")" = $# ]
