@@ -13,15 +13,12 @@ void buffers(const struct setting *s, u32 count);
 #define BUFFERS(list) buffers(list, sizeof(list) / sizeof(list[0]))
 
 /* Busy bits of the encoder's units. */
-#define R_BUSY          0x5c3u
-#define R_COLOUR_BUSY   0x781u
 #define BUSY_ANY        0x1fff003fu
 #define BUSY_FETCH      0x180u      /* 0x80 source, 0x100 reference */
 #define BUSY_WRITER     0x38u
 #define BUSY_PIPE       0x3du
 #define ACTIVITY_ON  0x6000000u /* in R=0x19d: measure how busy each block is */
 #define ACTIVITY_RULE(ten) ((ten) ? 0xf917020cu : 0xfa97020cu) /* in R=0x19e (?) */
-#define WRITER_MODE  0x6c1u     /* 0x200 escapes start codes, 0xff is the fill pattern */
 
 extern const u32 qp_weights[52];
 int encoder_is_22(void);

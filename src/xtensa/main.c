@@ -41,8 +41,8 @@ int wait_set(u32 r, u32 mask)
 
 void ctx_wr(u32 index, u32 value)
 {
-    wr(R_CTX_INDEX, index);
-    wr(R_CTX_DATA, value);
+    wr(UVD_CTX_INDEX, index);
+    wr(UVD_CTX_DATA, value);
 }
 
 /* Addresses have 48 bits.  The rest comes from an application and may not stick. */
@@ -53,11 +53,11 @@ static int same_high(u32 a, u32 b) { return ((a ^ b) & 0xffffu) == 0u; }
 static u32 map(u32 win, u32 vmid, u32 lo, u32 hi)
 {
     u32 cpu = 0x60000000u + (win << 24), shift = (win - 1u) << 2;
-    u32 bar = R_CACHE3_BAR + ((win - 3u) << 1), n;
+    u32 bar = UVD_LMI_VCPU_CACHE3_64BIT_BAR_LOW + ((win - 3u) << 1), n;
 
     dcache_flush(cpu);
     memw();
-    wr(R_CACHE_VMIDS, (rd(R_CACHE_VMIDS) & ~(15u << shift)) | ((vmid & 15u) << shift));
+    wr(UVD_LMI_VCPU_CACHE_VMIDS_MULTI, (rd(UVD_LMI_VCPU_CACHE_VMIDS_MULTI) & ~(15u << shift)) | ((vmid & 15u) << shift));
     wr(bar, lo & ~255u);
     wr(bar + 1u, hi);
     for (n = 0; n < TIMEOUT; n++) {
@@ -78,7 +78,7 @@ void flush_data(void)
     memw();
     dcache_flush(0x60000000u + (WIN_DATA << 24));
     memw();
-    (void)wait_set(R_LMI_STATUS, 0x20u);
+    (void)wait_set(UVD_LMI_STATUS, 0x20u);
 }
 
 static void soc_write(u32 reg, u32 value)
@@ -108,17 +108,17 @@ static void write_fence(u32 lo, u32 hi, u32 value)
 {
     u32 n;
 
-    wr(R_NC1_BAR_LOW, lo & ~255u);
-    wr(R_NC1_BAR_HIGH, hi);
+    wr(UVD_LMI_VCPU_NC1_64BIT_BAR_LOW, lo & ~255u);
+    wr(UVD_LMI_VCPU_NC1_64BIT_BAR_HIGH, hi);
     for (n = 0; n < TIMEOUT; n++) {
-        if (rd(R_NC1_BAR_LOW) == (lo & ~255u) && same_high(rd(R_NC1_BAR_HIGH), hi))
+        if (rd(UVD_LMI_VCPU_NC1_64BIT_BAR_LOW) == (lo & ~255u) && same_high(rd(UVD_LMI_VCPU_NC1_64BIT_BAR_HIGH), hi))
             break;
     }
     if (n == TIMEOUT)
         engine_stuck();
     MEM32(FENCE_WINDOW + (lo & 252u)) = value;
     memw();
-    if (!wait_set(R_LMI_STATUS, 0x20u))
+    if (!wait_set(UVD_LMI_STATUS, 0x20u))
         engine_stuck();                 /* no interrupt before the value is in memory */
     soc_write(SOC_FLUSH, 1u);
 }
@@ -130,14 +130,14 @@ static void power(u32 config, u32 fence)
 {
     u32 off = config & 0x2aaaaau, on = config & 0x155555u, n;
 
-    if (!(rd(R_POWER_STATUS) & 0x100u))
+    if (!(rd(UVD_POWER_STATUS) & 0x100u))
         return;
-    wr(R_POWER_FENCE, fence);
-    (void)rd(R_POWER_FENCE);
-    wr(R_POWER_STATUS, rd(R_POWER_STATUS) | 2u);
-    wr(R_POWER_CONFIG, config);
+    wr(VCN_POWER_FENCE, fence);
+    (void)rd(VCN_POWER_FENCE);
+    wr(UVD_POWER_STATUS, rd(UVD_POWER_STATUS) | 2u);
+    wr(UVD_PGFSM_CONFIG, config);
     for (n = 0; n < TIMEOUT; n++) {
-        if ((rd(R_POWER_STATE) & (off | on | on << 1)) == off)
+        if ((rd(UVD_PGFSM_STATUS) & (off | on | on << 1)) == off)
             break;
     }
 }
@@ -147,7 +147,7 @@ static void begin_work(u32 status)
     MEM32(SOC_INDEX) = SOC_MEMORY_SLEEP;
     memw();
     soc_write(SOC_MEMORY_SLEEP, MEM32(SOC_DATA) | 0x80000000u);
-    wr(R_STATUS, STATUS_READY | status);
+    wr(UVD_STATUS, STATUS_READY | status);
 }
 
 static void end_work(void)
@@ -155,7 +155,7 @@ static void end_work(void)
     MEM32(SOC_INDEX) = SOC_MEMORY_SLEEP;
     memw();
     soc_write(SOC_MEMORY_SLEEP, MEM32(SOC_DATA) & ~0x80000000u);
-    wr(R_STATUS, STATUS_READY);
+    wr(UVD_STATUS, STATUS_READY);
 }
 
 /* The engine does not answer.  Stay busy and give no fence: the driver then
@@ -243,7 +243,7 @@ static void run_job(void)
     if (!job.ready)
         return;
     job.ready = 0;
-    wr(R_ENGINE_CNTL, 1u);
+    wr(UVD_ENGINE_CNTL, 1u);
     power(POWER_DECODE, 0x1c0u);
     if (job.codec == 7u && job.has_avc)
         ok = (u32)h264_decode();
@@ -276,9 +276,9 @@ static void dec_command(u32 word)
         write_fence(a, b, dec.fence_value);
         break;
     case 0x80000000u | (1u << 1):
-        wr(R_GPCOM_SYS_DATA0, a);
-        wr(R_GPCOM_SYS_DATA1, b);
-        wr(R_GPCOM_SYS_CMD, 0);
+        wr(UVD_GPCOM_SYS_DATA0, a);
+        wr(UVD_GPCOM_SYS_DATA1, b);
+        wr(UVD_GPCOM_SYS_CMD, 0);
         break;
     case 0x80000000u | (4u << 1):
         soc_write(a, b);
@@ -374,7 +374,7 @@ static void dec_pair(u32 reg, u32 value)
             run_job();
         break;
     case 0xc01d:                        /* SCRATCH9: the driver's ring test */
-        wr(R_SCRATCH9, value);
+        wr(UVD_SCRATCH9, value);
         break;
     }
 }
@@ -394,20 +394,20 @@ static void poll_decode(void)
 {
     u32 ring, mask, at, end;
 
-    if (!ring_has_work(0, R_RB_RPTR, R_RB_WPTR))
+    if (!ring_has_work(0, UVD_RBC_RB_RPTR, UVD_RBC_RB_WPTR))
         return;
-    mask = ((1u << (rd(R_RB_CNTL) & 31u)) >> 2) - 1u;
+    mask = ((1u << (rd(UVD_RBC_RB_CNTL) & 31u)) >> 2) - 1u;
     if (mask < 15u || mask >= WIN_BYTES / 4u)
         return;
-    at = rd(R_RB_RPTR) & mask;
-    end = rd(R_RB_WPTR) & mask & ~1u;
-    ring = map(WIN_RING, rd(R_RB_VMID), rd(R_RB_BAR_LOW), rd(R_RB_BAR_HIGH));
+    at = rd(UVD_RBC_RB_RPTR) & mask;
+    end = rd(UVD_RBC_RB_WPTR) & mask & ~1u;
+    ring = map(WIN_RING, rd(UVD_LMI_RBC_RB_VMID), rd(UVD_LMI_RBC_RB_64BIT_BAR_LOW), rd(UVD_LMI_RBC_RB_64BIT_BAR_HIGH));
     begin_work(STATUS_DECODE);
     while (at != end) {
         dec_pair(MEM32(ring + at * 4u), MEM32(ring + at * 4u + 4u));
         at = (at + 2u) & mask;
     }
-    wr(R_RB_RPTR, end);
+    wr(UVD_RBC_RB_RPTR, end);
     end_work();
 }
 
@@ -460,10 +460,10 @@ static void poll_encode(const struct enc_ring *r)
             write_fence(a, b, c);
             break;
         case 4:                         /* interrupt */
-            wr(R_CXW_WR, r->irq);
-            (void)rd(R_CXW_WR);
-            wr(R_CXW_WR, 0x80000000u);
-            (void)rd(R_CXW_WR);
+            wr(UVD_CXW_WR, r->irq);
+            (void)rd(UVD_CXW_WR);
+            wr(UVD_CXW_WR, 0x80000000u);
+            (void)rd(UVD_CXW_WR);
             break;
         case 11:                        /* register write */
             a = enc_next(); b = enc_next();
@@ -481,16 +481,20 @@ static void poll_encode(const struct enc_ring *r)
 
 void fw_main(void)
 {
-    static const struct enc_ring general = { 0x5e6, 0x5e7, 0x5e8, 0x5e9, 0x5ea, 1, 119 };
-    static const struct enc_ring low_latency = { 0x5e1, 0x5e2, 0x5e3, 0x5e4, 0x5e5, 2, 120 };
+    static const struct enc_ring general = {
+        UVD_RB_BASE_LO, UVD_RB_BASE_HI, UVD_RB_SIZE, UVD_RB_RPTR, UVD_RB_WPTR, 1, 119
+    };
+    static const struct enc_ring low_latency = {
+        UVD_RB_BASE_LO2, UVD_RB_BASE_HI2, UVD_RB_SIZE2, UVD_RB_RPTR2, UVD_RB_WPTR2, 2, 120
+    };
 
     dec.mask = 0xffffffffu;
     job.fresh = 1;
     ctx_wr(0x99u, 0);                   /* uncached windows use VMID 0 */
-    wr(R_NC1_OFFSET, 0);
-    wr(R_NC1_SIZE, 0x1fffffu);
+    wr(UVD_VCPU_NONCACHE_OFFSET1, 0);
+    wr(UVD_VCPU_NONCACHE_SIZE1, 0x1fffffu);
     power(POWER_NONE, 0x1ffu);
-    wr(R_STATUS, STATUS_READY);         /* tell the driver we are up */
+    wr(UVD_STATUS, STATUS_READY);         /* tell the driver we are up */
     for (;;) {
         poll_decode();
         poll_encode(&general);

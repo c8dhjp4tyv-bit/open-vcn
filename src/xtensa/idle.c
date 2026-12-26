@@ -14,7 +14,7 @@
 
 void fw_main(void)
 {
-    wr(R_STATUS, rd(R_STATUS) | 2u);
+    wr(UVD_STATUS, rd(UVD_STATUS) | 2u);
     for (;;) {
         u32 op = rd(R_CMD), a = rd(R_ADDR);
 

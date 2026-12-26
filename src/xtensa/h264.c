@@ -36,10 +36,10 @@ static void enable_units(void)
 {
     u32 m = entropy_mode();
 
-    wr(0x402u, 0xff400bu);
+    wr(VCN_PARSER_CTRL, 0xff400bu);
     enable_picture_units((m << 6) | 0xbu, (m << 10) | 0xbu, (m << 6) | 0xbu);
-    wr(0x5a1u, 0x1000000u);             /* event: slice done */
-    wr(R_JOB_DONE, 0);
+    wr(VCN_EVENT_ENABLE, 0x1000000u);             /* event: slice done */
+    wr(UVD_JOB_DONE, 0);
 }
 
 /* The units share an on-chip buffer.  Each user has a start and size word
@@ -47,59 +47,69 @@ static void enable_units(void)
 static void setup_line_buffers(void)
 {
     static const u32 direct[][3] = {
-        { 0x2ef, 0x10000000, 0x2806 }, { 0x2f0, 0x10000280, 0x1806 }, { 0x2eb, 0x10000400, 0x10006 },
-        { 0x2ec, 0x04001400, 0x4006 }, { 0x2f1, 0x10001800, 0x3606 }, { 0x2f2, 0x10001b60, 0x2606 },
-        { 0x2f3, 0x10001dc0, 0x3006 },
+        { VCN_LINE_A(11), 0x10000000, 0x2806 }, { VCN_LINE_A(12), 0x10000280, 0x1806 }, { VCN_LINE_A(7), 0x10000400, 0x10006 },
+        { VCN_LINE_A(8), 0x04001400, 0x4006 }, { VCN_LINE_A(13), 0x10001800, 0x3606 }, { VCN_LINE_A(14), 0x10001b60, 0x2606 },
+        { VCN_LINE_A(15), 0x10001dc0, 0x3006 },
     };
     static const u32 indexed[][4] = {
-        { 0x11, 0x06000038, 0x19, 0x6006 }, { 0x12, 0x10000638, 0x1a, 0x3c06 },
-        { 0x25, 0x06000000, 0x31, 0x6006 }, { 0x26, 0x0e000600, 0x32, 0xe006 },
+        { VCN_LINE_E(1), 0x06000038, VCN_LINE_E_SIZE(1), 0x6006 }, { 0x12, 0x10000638, 0x1a, 0x3c06 },
+        { VCN_LINE_F(5), 0x06000000, VCN_LINE_F_SIZE(5), 0x6006 }, { VCN_LINE_F(6), 0x0e000600, VCN_LINE_F_SIZE(6), 0xe006 },
     };
     u32 i;
 
-    wr(0x33fu, 2);
+    wr(VCN_BUFFER_CTRL, 2);
     for (i = 0; i < 7u; i++) {
         wr(direct[i][0], direct[i][1]);
         wr(direct[i][0] + 16u, direct[i][2]);
     }
-    wr(0x308u, 0x40010000u); wr(0x314u, 0x4006u);
-    wr(0x307u, 0x40010800u); wr(0x313u, 0x4006u);
-    wr(0x309u, 0x40001000u); wr(0x315u, 0x1006u);
-    wr(0x30cu, 0x0e001100u); wr(0x318u, 0xe006u);
-    wr(0x322u, 0x0e010000u); wr(0x32au, 0x1c6u);
+    wr(VCN_LINE_B(4), 0x40010000u); wr(VCN_LINE_B_SIZE(4), 0x4006u);
+    wr(VCN_LINE_B(3), 0x40010800u); wr(VCN_LINE_B_SIZE(3), 0x4006u);
+    wr(VCN_LINE_B(5), 0x40001000u); wr(VCN_LINE_B_SIZE(5), 0x1006u);
+    wr(VCN_LINE_B(8), 0x0e001100u); wr(VCN_LINE_B_SIZE(8), 0xe006u);
+    wr(VCN_LINE_C(6), 0x0e010000u); wr(VCN_LINE_C_SIZE(6), 0x1c6u);
     for (i = 0; i < 4u; i++) {
-        wr(0x33cu, indexed[i][0]); wr(0x33du, indexed[i][1]);
-        wr(0x33cu, indexed[i][2]); wr(0x33du, indexed[i][3]);
+        wr(VCN_BUFFER_INDEX, indexed[i][0]); wr(VCN_BUFFER_DATA, indexed[i][1]);
+        wr(VCN_BUFFER_INDEX, indexed[i][2]); wr(VCN_BUFFER_DATA, indexed[i][3]);
     }
 }
 
 static void begin_picture(void)
 {
-    static const u32 unused[] = { 0x38b, 0x9e8, 0x9ed, 0x9e9, 0x9ea, 0x9ee, 0x9eb, 0x9ec, 0x51c };
+    static const u32 unused[] = {
+        VCN_UNKNOWN_38B,
+        VCN_UNKNOWN_9E8,
+        VCN_UNKNOWN_9ED,
+        VCN_UNKNOWN_9E9,
+        VCN_UNKNOWN_9EA,
+        VCN_UNKNOWN_9EE,
+        VCN_UNKNOWN_9EB,
+        VCN_UNKNOWN_9EC,
+        VCN_UNKNOWN_51C,
+    };
     u32 i;
 
     begin_common(0xbu, 0x1ff9540u);
     if (job.fresh) {                    /* the reader needs one dry start */
-        wr(0x402u, 0xff402bu);
+        wr(VCN_PARSER_CTRL, 0xff402bu);
         start_reader();
         clocks_ready();
         reset_units();
         clear_events();
         soft_reset(2u);
-        wr(R_CGC_CTRL, 1);
+        wr(UVD_CGC_CTRL, 1);
         setup_bitstream();
         job.fresh = 0;
     }
     setup_surfaces();                   /* a reset clears these registers */
     for (i = 0; i < sizeof(unused) / 4u; i++)
         wr(unused[i], 0);
-    wr(0x400u, 0x25df8u);               /* ? */
-    wr(0x433u, 0x615f8u);
-    wr(0x3aau, 0x300bu);
-    wr(0x39fu, 0x300bu);
-    wr(0x54eu, 0x101c60bu);
-    wr(0x360u, 0x1bu);
-    wr(0x4f8u, 0x840u);
+    wr(VCN_UNKNOWN_400, 0x25df8u);               /* ? */
+    wr(VCN_UNKNOWN_433, 0x615f8u);
+    wr(VCN_SAMPLE_FORMAT_3AA, 0x300bu);
+    wr(VCN_SAMPLE_FORMAT_39F, 0x300bu);
+    wr(VCN_UNKNOWN_54E, 0x101c60bu);
+    wr(VCN_SOURCE_PITCH, 0x1bu);
+    wr(VCN_UNKNOWN_4F8, 0x840u);
     enable_units();
     clocks_ready();
     start_reader();
@@ -491,9 +501,9 @@ static int slice_ends(void)
     u32 n, at, last = 0xffffffffu;
 
     for (n = 0; n < 100000u; n++) {
-        if (rd(0x5a2u) & 0x1000000u)
+        if (rd(VCN_EVENT_STATUS) & 0x1000000u)
             return 1;
-        at = rd(0x430u);
+        at = rd(VCN_PARSER_POSITION);
         if (at != last) {
             last = at;
             n = 0;
@@ -509,26 +519,26 @@ static void finish_row(void)
     u32 mbw = job.width >> 4, row, mode_5, mode_6, x;
 
     (void)vcpu_port(0xfu, 0);
-    (void)wait_clear(0x543u);
+    (void)wait_clear(VCN_DEBLOCK_STATUS);
     (void)memory_idle();
-    row = (rd(0x430u) >> 16) & 0xffu;
-    mode_5 = rd(0x502u);
-    mode_6 = rd(0x542u);
-    wr(0x502u, mode_5 | 0x80000000u);
-    wr(0x502u, mode_5);
-    wr(0x514u, rd(0x514u) | 0x40u);
-    wr(0x542u, mode_6 | 0x2000u);
-    wr(0x554u, 8);
+    row = (rd(VCN_PARSER_POSITION) >> 16) & 0xffu;
+    mode_5 = rd(VCN_MV_CTRL);
+    mode_6 = rd(VCN_DEBLOCK_CTRL);
+    wr(VCN_MV_CTRL, mode_5 | 0x80000000u);
+    wr(VCN_MV_CTRL, mode_5);
+    wr(VCN_MV_COL_SOURCE, rd(VCN_MV_COL_SOURCE) | 0x40u);
+    wr(VCN_DEBLOCK_CTRL, mode_6 | 0x2000u);
+    wr(VCN_DEBLOCK_MODE, 8);
     for (x = 0; x < mbw; x++)
-        wr(0x54cu, (row << 8) | x | (x + 1u == mbw ? 0x80000000u : 0u));
-    (void)wait_set(0x5a2u, 0x1000000u);
-    wr(0x5a3u, 0x1000000u);
-    (void)wait_clear(0x543u);
-    wr(0x542u, mode_6);
-    wr(0x554u, 0);
-    wr(0x545u, 0);
-    wr(0x558u, 1);
-    wr(0x558u, 0);
+        wr(VCN_DEBLOCK_PUT, (row << 8) | x | (x + 1u == mbw ? 0x80000000u : 0u));
+    (void)wait_set(VCN_EVENT_STATUS, 0x1000000u);
+    wr(VCN_EVENT_ACK, 0x1000000u);
+    (void)wait_clear(VCN_DEBLOCK_STATUS);
+    wr(VCN_DEBLOCK_CTRL, mode_6);
+    wr(VCN_DEBLOCK_MODE, 0);
+    wr(VCN_DEBLOCK_SIZE, 0);
+    wr(VCN_DEBLOCK_RESTART, 1);
+    wr(VCN_DEBLOCK_RESTART, 0);
 }
 
 /* One slice.  Returns the next macroblock address, or 0xffffffff. */
@@ -550,7 +560,7 @@ static u32 decode_slice(u32 index, u32 next, u32 *spatial, u32 *lost)
     int alpha = 0, beta = 0, poc = (int)job.avc[AVC_POC];
 
     for (k = 0; k < 64u; k++) {              /* skip what is no slice */
-        if (!wait_set(0x406u, 0x3fc00000u))
+        if (!wait_set(VCN_READER_STATUS, 0x3fc00000u))
             return 0xffffffffu;
         for (i = 0; vcpu_port(PORT_NAL_READY, 0u) == 0u; i++) {
             if (i > 2000u) {
@@ -574,15 +584,15 @@ static u32 decode_slice(u32 index, u32 next, u32 *spatial, u32 *lost)
     if (first >= mbs || type > 2u)
         return 0xffffffffu;
     if (index == 0u) {
-        wr(0x484u, stride);
-        wr(0x549u, 0x200000u | ((mbh - 1u) << 12) | ((mbw - 1u) << 4));
-        wr(0x40bu, 1u);
-        wr(0x486u, 0x80000000u | (h << 16) | w);
-        wr(0x513u, (mbh << 9) | mbw);
-        wr(0x527u, mbs);
-        wr(0x4c6u, (h << 16) | stride);
-        wr(0x40cu, (mbw << 8) | cabac);
-        wr(0x487u, (pps >> 2) & 1u);        /* constrained intra prediction */
+        wr(VCN_RESIDUAL_PITCH, stride);
+        wr(VCN_DEBLOCK_BLOCKS, 0x200000u | ((mbh - 1u) << 12) | ((mbw - 1u) << 4));
+        wr(VCN_UNKNOWN_40B, 1u);
+        wr(VCN_RESIDUAL_SIZE, 0x80000000u | (h << 16) | w);
+        wr(VCN_MV_SIZE, (mbh << 9) | mbw);
+        wr(VCN_MV_BLOCKS, mbs);
+        wr(VCN_INTER_PITCH, (h << 16) | stride);
+        wr(VCN_H264_PICTURE, (mbw << 8) | cabac);
+        wr(VCN_INTRA_MODE, (pps >> 2) & 1u);        /* constrained intra prediction */
     }
     (void)u(avc8(AVC_LOG2_FN) + 4u);                 /* frame_num */
     pic.part = FRAME;
@@ -592,7 +602,7 @@ static u32 decode_slice(u32 index, u32 next, u32 *spatial, u32 *lost)
     if (pic.part != FRAME) {
         mbh >>= 1;
         mbs >>= 1;
-        wr(0x549u, 0x200000u | ((mbh - 1u) << 12) | ((mbw - 1u) << 4));
+        wr(VCN_DEBLOCK_BLOCKS, 0x200000u | ((mbh - 1u) << 12) | ((mbw - 1u) << 4));
     }
     pic.mbs = mbs;
     if (pic.mbaff)                           /* the header counts pairs of macroblocks */
@@ -603,8 +613,8 @@ static u32 decode_slice(u32 index, u32 next, u32 *spatial, u32 *lost)
         *lost = 1u;
     if (pic.part == BOTTOM || (pic.part == FRAME && (int)job.avc[AVC_POC + 1u] < poc))
         poc = (int)job.avc[AVC_POC + 1u];
-    wr(0x380u, pic.part == FRAME ? 0u : pic.part == TOP ? 2u : 0x102u);
-    wr(0x2ebu, pic.mbaff ? 0x10000400u : 0x08000400u);
+    wr(VCN_RECON_FIELD, pic.part == FRAME ? 0u : pic.part == TOP ? 2u : 0x102u);
+    wr(VCN_LINE_A(7), pic.mbaff ? 0x10000400u : 0x08000400u);
     if (idr)
         (void)ue();
     if (avc8(AVC_POC_TYPE) == 0u) {
@@ -681,19 +691,19 @@ static u32 decode_slice(u32 index, u32 next, u32 *spatial, u32 *lost)
     if (type == 1u)
         find_motion(first, mx, my, mbw, bottom_mb, poc);
 
-    wr(0x42fu, mbh);
+    wr(VCN_H264_HEIGHT, mbh);
     if (index == 0u) {
-        wr(0x531u, 0u);
-        wr(0x3a6u, 0x26u);
-        wr(0x5c0u, 0x40000000u);
-        wr(0x5c0u, 0x01001b01u);
-        wr(0x5c0u, 0x00009326u);
-        wr(0x545u, 0u);
-        wr(0x402u, 0x00ff400bu);
-        wr(0x35eu, cur * fsize);            /* picture in the DPB */
-        wr(0x35fu, cur * fsize + stride * h);
-        wr(0x362u, (((stride >> 1) - 1u) << 16) | (stride - 1u));
-        wr(0x4c8u, (direct_8x8 ? 0x50000000u : 0x10000000u) | ((sps & SPS_FRAMES_ONLY) ? 0x20000000u : 0u) | (mbh << 17) | w);
+        wr(VCN_UNKNOWN_531, 0u);
+        wr(VCN_INPUT_FORMAT, 0x26u);
+        wr(MDM_DMA_CMD, 0x40000000u);
+        wr(MDM_DMA_CMD, 0x01001b01u);
+        wr(MDM_DMA_CMD, 0x00009326u);
+        wr(VCN_DEBLOCK_SIZE, 0u);
+        wr(VCN_PARSER_CTRL, 0x00ff400bu);
+        wr(VCN_DPB_LUMA_OFFSET, cur * fsize);            /* picture in the DPB */
+        wr(VCN_DPB_CHROMA_OFFSET, cur * fsize + stride * h);
+        wr(VCN_DPB_PITCH, (((stride >> 1) - 1u) << 16) | (stride - 1u));
+        wr(VCN_INTER_SIZE, (direct_8x8 ? 0x50000000u : 0x10000000u) | ((sps & SPS_FRAMES_ONLY) ? 0x20000000u : 0u) | (mbh << 17) | w);
     }
     if (index != 0u && !units_idle())
         return 0xffffffffu;
@@ -702,98 +712,98 @@ static u32 decode_slice(u32 index, u32 next, u32 *spatial, u32 *lost)
     if (type == 1u)
         mode |= list_len[1] << 8;
     if (index == 0u || lists != 0u) {
-        wr(0x4c9u, mode);
-        wr(R_LAYOUT, layout() | ((type == 1u && !(nal & 0x60u)) ? 0x01000000u : 0u));
-        wr(0x4cdu, 0x45u);                  /* picture offsets */
-        wr(0x4ceu, 0u);
+        wr(VCN_INTER_LISTS, mode);
+        wr(VCN_RECON_LAYOUT, layout() | ((type == 1u && !(nal & 0x60u)) ? 0x01000000u : 0u));
+        wr(VCN_REF_TABLE, 0x45u);                  /* picture offsets */
+        wr(VCN_REF_TABLE_INDEX, 0u);
         for (i = 0; i <= last_slot || i <= avc8(AVC_NUM_REFS); i++)
-            wr(0x4cfu, i * fsize);
+            wr(VCN_REF_TABLE_DATA, i * fsize);
         for (l = 0; l < lists; l++) {           /* list entry -> picture */
             for (i = 0; i < list_len[l]; i += 2u) {
                 u32 a = entry_word(l, i), b = i + 1u < list_len[l] ? entry_word(l, i + 1u) : 0u;
 
-                wr((l ? 0x4e5u : 0x4d5u) + (i >> 1), a | (b << 8));
+                wr((l ? VCN_REF_LIST1 : VCN_REF_LIST0) + (i >> 1), a | (b << 8));
             }
         }
-        wr(0x4cdu, 0x43u);                  /* picture order counts */
-        wr(0x4ceu, 0u);
+        wr(VCN_REF_TABLE, 0x43u);                  /* picture order counts */
+        wr(VCN_REF_TABLE_INDEX, 0u);
         for (l = 0; l < 2u; l++) {
             for (i = 0; l < lists && i < list_len[l]; i++) {
-                wr(0x4cfu, poc_word(entry(l, i)->poc));
-                wr(0x4cfu, poc_word(entry(l, i)->poc2));
+                wr(VCN_REF_TABLE_DATA, poc_word(entry(l, i)->poc));
+                wr(VCN_REF_TABLE_DATA, poc_word(entry(l, i)->poc2));
             }
             if (l == 0u)
-                wr(0x4ceu, 0x40u);
+                wr(VCN_REF_TABLE_INDEX, 0x40u);
         }
     }
     if (index == 0u)
-        wr(0x4f8u, 0x840u);
+        wr(VCN_UNKNOWN_4F8, 0x840u);
     if (cabac)
         (void)vcpu_port(PORT_CABAC_START, 0u);
     if (type == 1u)
-        wr(0x363u, entry(1, 0)->slot * mvsize + motion.group * mvunit);
-    wr(0x508u, (first << 16) | (my << 8) | mx);
+        wr(VCN_MOTION_READ_OFFSET, entry(1, 0)->slot * mvsize + motion.group * mvunit);
+    wr(VCN_MV_POSITION, (first << 16) | (my << 8) | mx);
     if (type == 1u)
-        wr(0x507u, (motion.next << 14) | motion.at);
-    wr(0x54au, type | (pic.part << 3) | (pic.mbaff ? 0x40u : 0u));
-    wr(0x40du, (index << 16) | (qp << 8) | 0x40u | (idc << 4) | (pic.mbaff ? 8u : 0u) | type);
-    wr(0x488u, pic.mbaff ? 1u : 0u);
+        wr(VCN_MV_COL_BLOCK, (motion.next << 14) | motion.at);
+    wr(VCN_DEBLOCK_SLICE, type | (pic.part << 3) | (pic.mbaff ? 0x40u : 0u));
+    wr(VCN_H264_SLICE, (index << 16) | (qp << 8) | 0x40u | (idc << 4) | (pic.mbaff ? 8u : 0u) | type);
+    wr(VCN_RESIDUAL_SLICE, pic.mbaff ? 1u : 0u);
     (void)vcpu_port(PORT_SLICE_START(mx, my), 0u);
     if (!units_idle())
         return 0xffffffffu;
-    wr(0x429u, 0x00bf4000u | (direct_8x8 << 1) | (entropy_mode() << 24) | ((avc8(AVC_CB_QP) & 31u) << 3) |
+    wr(VCN_H264_PPS, 0x00bf4000u | (direct_8x8 << 1) | (entropy_mode() << 24) | ((avc8(AVC_CB_QP) & 31u) << 3) |
                    ((avc8(AVC_CR_QP) & 31u) << 8) | ((pps & 1u) ? 0x2001u : 0u) | (pic.part ? 4u : 0u));
-    wr(0x42bu, (dbk << 30) | (((u32)(beta * 2) & 31u) << 25) | (((u32)(alpha * 2) & 31u) << 21));
-    wr(0x42au, 0x40000u | (qp << 12) | list_len[0] | (type == 1u ? list_len[1] << 6 : 0u));
-    wr(0x4c9u, mode);
+    wr(VCN_H264_DEBLOCK, (dbk << 30) | (((u32)(beta * 2) & 31u) << 25) | (((u32)(alpha * 2) & 31u) << 21));
+    wr(VCN_H264_SLICE_QP, 0x40000u | (qp << 12) | list_len[0] | (type == 1u ? list_len[1] << 6 : 0u));
+    wr(VCN_INTER_LISTS, mode);
     if (index == 0u) {
-        wr(0x38fu, cur * mvsize + (pic.part == BOTTOM && mvsize ? bottom_mb * mvunit : 0u));
-        wr(0x512u, 0u);
-        wr(0x390u, 0x7ffu);
-        wr(0x364u, 0xffu);
+        wr(VCN_MOTION_WRITE_OFFSET, cur * mvsize + (pic.part == BOTTOM && mvsize ? bottom_mb * mvunit : 0u));
+        wr(VCN_UNKNOWN_512, 0u);
+        wr(VCN_MOTION_WRITE_ROW, 0x7ffu);
+        wr(VCN_MOTION_READ_ROW, 0xffu);
     }
     if (type != 1u)
-        wr(0x514u, 0x1eu | (pic.part ? 0x20u : 0u) | (pic.mbaff ? 1u : 0u));
+        wr(VCN_MV_COL_SOURCE, 0x1eu | (pic.part ? 0x20u : 0u) | (pic.mbaff ? 1u : 0u));
     else
-        wr(0x514u, motion.source);
+        wr(VCN_MV_COL_SOURCE, motion.source);
     if (explicit_w || implicit_w) {
-        wr(0x4cdu, 0x41u);
-        wr(0x4ceu, 0u);
+        wr(VCN_REF_TABLE, 0x41u);
+        wr(VCN_REF_TABLE_INDEX, 0u);
         for (l = 0; l < 2u; l++) {
             for (i = 0; l < lists && i < list_len[l]; i++) {
                 for (k = 0; k < (implicit_w ? 2u : 1u); k++) {
-                    wr(0x4cfu, implicit_w ? 0x00804020u : weight[l][i][0]);
-                    wr(0x4cfu, implicit_w ? 0u : weight[l][i][1]);
+                    wr(VCN_REF_TABLE_DATA, implicit_w ? 0x00804020u : weight[l][i][0]);
+                    wr(VCN_REF_TABLE_DATA, implicit_w ? 0u : weight[l][i][1]);
                 }
             }
             if (l == 0u)
-                wr(0x4ceu, 0x40u);
+                wr(VCN_REF_TABLE_INDEX, 0x40u);
         }
     }
-    wr(0x4cau, denom | ((wb == 2u ? 2u : 0u) << 7) | (*spatial << 9) | (pic.mbaff ? 1u : 0u));
-    wr(0x4d0u, poc_word(job.avc[AVC_POC]));
-    wr(0x4d1u, poc_word(job.avc[AVC_POC + 1u]));
+    wr(VCN_INTER_MODE, denom | ((wb == 2u ? 2u : 0u) << 7) | (*spatial << 9) | (pic.mbaff ? 1u : 0u));
+    wr(VCN_CUR_POC0, poc_word(job.avc[AVC_POC]));
+    wr(VCN_CUR_POC1, poc_word(job.avc[AVC_POC + 1u]));
     if (type == 1u) {
-        wr(0x4d4u, motion.kind);
-        wr(0x4d2u, poc_word(entry(1, 0)->poc));
-        wr(0x4d3u, poc_word(entry(1, 0)->poc2));
+        wr(VCN_COL_KIND, motion.kind);
+        wr(VCN_COL_POC0, poc_word(entry(1, 0)->poc));
+        wr(VCN_COL_POC1, poc_word(entry(1, 0)->poc2));
     }
     if (index == 0u) {
         u32 v = 0xbu | (entropy_mode() << 10);
-        (void)wait_clear(0x5c1u);           /* scaling lists are in the engine */
-        wr(0x482u, v | 0x200u);
-        (void)wait_set(0x483u, 0x800u);     /* and in use */
-        wr(0x482u, v);
+        (void)wait_clear(MDM_DMA_STATUS);           /* scaling lists are in the engine */
+        wr(VCN_RESIDUAL_CTRL, v | 0x200u);
+        (void)wait_set(VCN_RESIDUAL_STATUS, 0x800u);     /* and in use */
+        wr(VCN_RESIDUAL_CTRL, v);
     }
     vcpu_select(PORT_SLICE_WAIT((type == 0u ? 2u : type == 1u ? 4u : 0u) | (pic.mbaff ? 1u : 0u), slice_tag));
     if (!slice_ends())
         return 0xffffffffu;
     end = vcpu_result();
     /* Slice done: take the event before the next slice is programmed. */
-    (void)wait_set(0x407u, 1u);
-    if (!wait_set(0x5a2u, 0x01000000u))
+    (void)wait_set(VCN_PARSER_DONE, 1u);
+    if (!wait_set(VCN_EVENT_STATUS, 0x01000000u))
         return 0xffffffffu;
-    wr(0x5a3u, 0x01000000u);
+    wr(VCN_EVENT_ACK, 0x01000000u);
     slice_tag = (end >> 8) & 0x1fu;
     if (end >> 31)
         return 0xffffffffu;
