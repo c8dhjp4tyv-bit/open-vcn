@@ -15,7 +15,6 @@ static inline u32 ue(void) { return vcpu_port(PORT_UE, 0); }
 static inline u32 se(void) { return vcpu_port(PORT_SE, 0); }
 static inline u32 u(u32 n) { return vcpu_port(PORT_U(n), 0); }
 
-#define R_LAYOUT  0x384u    /* tiling of the target */
 
 void begin_common(u32 codec, u32 suvd_gate);
 void clocks_ready(void);

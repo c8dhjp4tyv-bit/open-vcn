@@ -2,6 +2,8 @@
 #ifndef VCN_H
 #define VCN_H
 
+#include "vcn_regs.h"
+
 typedef unsigned int u32;
 typedef unsigned char u8;
 
@@ -17,49 +19,13 @@ typedef unsigned char u8;
 #define REG(r)    MEM32(0x9feffe00u + ((r) << 2))
 
 /* UVD_GFX10_ADDR_CONFIG, in the part of the registers the driver uses. */
-#define R_ADDR_CONFIG      0xc0cau
-#define R_SCRATCH9         0xc09du
 
-#define R_VERSION          0x5c9u    /* major << 16 | minor */
 #define VERSION_2_2        0x20002u
 #define VERSION_PS5        0x2001bu
 
-#define R_CTX_INDEX        0x1e8u
-#define R_CTX_DATA         0x1e9u
-#define R_CGC_GATE         0x1eau
-#define R_CGC_STATUS       0x1ebu
-#define R_CGC_CTRL         0x1ecu
-#define R_CACHE_VMIDS      0x222u
-#define R_LMI_CTRL         0x226u
-#define R_LMI_STATUS       0x227u
-#define R_MPC_PITCH        0x238u
-#define R_GPCOM_SYS_CMD    0x23fu
-#define R_GPCOM_SYS_DATA0  0x240u
-#define R_GPCOM_SYS_DATA1  0x241u
-#define R_NC1_OFFSET       0x256u
-#define R_NC1_SIZE         0x257u
-#define R_CXW_WR           0x25fu
-#define R_SOFT_RESET       0x260u
-#define R_RB_VMID          0x263u
-#define R_RB_RPTR          0x264u
-#define R_RB_WPTR          0x265u
-#define R_RB_CNTL          0x269u
-#define R_JOB_DONE         0x26eu
-#define R_STATUS           0x26fu
 #define STATUS_READY       2u
 #define STATUS_DECODE      0x24u        /* bit 2 tells the driver that we are busy */
 #define STATUS_ENCODE      0x44u
-#define R_POWER_CONFIG     0xc080u      /* 2 bits per block: 1 on, 2 off */
-#define R_POWER_STATE      0xc081u      /* 0 on, 2 off */
-#define R_POWER_STATUS     0xc084u
-#define R_POWER_FENCE      0x5bdu       /* cuts off blocks without power (?) */
-#define R_ENGINE_CNTL      0x586u
-#define R_SUVD_CGC_GATE    0x5a4u
-#define R_CACHE3_BAR       0x5b2u    /* low, high; next window + 2 */
-#define R_NC1_BAR_HIGH     0x620u
-#define R_NC1_BAR_LOW      0x621u
-#define R_RB_BAR_HIGH      0x628u
-#define R_RB_BAR_LOW       0x629u
 
 static inline void memw(void) { __asm__ __volatile__("memw" ::: "memory"); }
 static inline void wr(u32 r, u32 v) { REG(r) = v; memw(); }
