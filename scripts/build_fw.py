@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Compile src/xtensa and pack it as a firmware file.
 
-The free Xtensa compiler is big-endian and the VCPU is little-endian.  The
-instructions are encoded the same, so only data and a few operands change.
+The processor is little-endian.  A toolchain that was built for it needs nothing
+special.  The one of a Linux distribution is big-endian: its compiler gets a
+configuration plugin (xtensa_config.c), and the words that the assembler writes
+are swapped here.  The instructions are the same.  Both give the same file.
 
 Other build systems set these in the environment:
   XTENSA_BIN  directory of the compiler
@@ -13,7 +15,6 @@ Other build systems set these in the environment:
   VCNTOOL     vcntool that is already built
 """
 import os
-import re
 import struct
 import subprocess
 import sys
@@ -21,63 +22,70 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # Directory of the xtensa-linux-gnu tools; empty means PATH.
 TOOLCHAIN = os.environ.get("XTENSA_BIN", "")
-AS = os.path.join(TOOLCHAIN, "xtensa-linux-gnu-as")
 CC = os.path.join(TOOLCHAIN, "xtensa-linux-gnu-gcc")
 LD = os.path.join(TOOLCHAIN, "xtensa-linux-gnu-ld")
-OBJCOPY = os.path.join(TOOLCHAIN, "xtensa-linux-gnu-objcopy")
-READELF = os.path.join(TOOLCHAIN, "xtensa-linux-gnu-readelf")
 
 BASE = 0x60000000
-SWAP_SECTIONS = (".literal", ".rodata", ".data", ".sdata")
+# Jump tables are words in the middle of the code, which read_image() could not find.
+CFLAGS = ["-Os", "-Wall", "-ffreestanding", "-fno-builtin", "-fno-stack-protector", "-nostdlib", "-mabi=call0",
+          "-fno-jump-tables"]
+SMALL_DATA = (".byte", ".short", ".2byte", ".half", ".hword", ".ascii", ".string")
 
 
-def run(cmd):
+def run(cmd, **env):
     print("+", " ".join(cmd))
-    subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL)
+    subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, env={**os.environ, **env})
 
 
-def fix_byte_order(path):
-    """Adapt compiler output to the little-endian VCPU.
+def is_little_endian():
+    macros = subprocess.check_output([CC, "-dM", "-E", "-x", "c", os.devnull], text=True)
+    return "#define __XTENSA_EL__" in macros
 
-    A big-endian Xtensa counts bbci/bbsi bits from the top, so the
-    compiler emits 31 - n.  The VCPU counts from the bottom.
 
-    The compiler may load only the low half or byte of a word it saved on the
-    stack.  That part is at the other end of the word on the VCPU.  All local
-    variables are words, so every such load can be corrected.
+def build_plugin(build):
+    """Tell a big-endian compiler about the processor."""
+    plugin = os.path.join(os.path.abspath(build), "xtensa_config.so")
+    source = os.path.join(os.path.dirname(os.path.abspath(__file__)), "xtensa_config.c")
+    run([os.environ.get("HOSTCC", "gcc"), "-shared", "-fPIC", "-o", plugin, source])
+    return plugin
 
-    Forms that cannot be fixed here stop the build.
-    """
-    out = []
-    with open(path) as f:
+
+def compile_file(source, obj, plugin):
+    if not plugin:
+        run([CC, *CFLAGS, "-c", source, "-o", obj])
+        return
+    asm = obj[:-2] + ".s"
+    run([CC, *CFLAGS, "-S", source, "-o", asm], XTENSA_GNU_CONFIG=plugin)
+    with open(asm) as f:
         for line in f:
-            if re.match(r"\s*(bbc|bbs|bbci\.l|bbsi\.l|bf|bt)\s", line):
-                sys.exit("error: byte-order dependent instruction: " + line.strip())
-            m = re.match(r"(\s*bb[cs]i\s+a\d+,\s*)(\d+)(,.*)$", line, re.S)
-            if m:
-                line = f"{m[1]}{31 - int(m[2])}{m[3]}"
-            elif re.match(r"\s*bb[cs]", line):
-                sys.exit("error: unknown bit branch: " + line.strip())
-            m = re.match(r"(\s*(l8ui|l16ui|l16si)\s+a\d+,\s*sp,\s*)(\d+)(.*)$", line, re.S)
-            if m:
-                line = f"{m[1]}{int(m[3]) ^ (3 if m[2] == 'l8ui' else 2)}{m[4]}"
-            elif re.match(r"\s*(l16ui|l16si|s16i)\s", line) or re.match(r"\s*s8i\s+a\d+,\s*sp,", line):
-                sys.exit("error: sub-word access of unknown order: " + line.strip())
-            m = re.match(r"\s*(l8ui|s8i)\s+a\d+,\s*(\w+),\s*(\d+)", line)
-            if m and m[2] not in ("sp", "a1") and int(m[3]):
-                sys.exit("error: byte inside a word: " + line.strip())
-            if re.match(r"\s*\.(byte|short|2byte|half|hword|ascii|asciz|string)\b", line):
+            if line.split()[:1] and line.split()[0] in SMALL_DATA:
                 sys.exit("error: data smaller than a word: " + line.strip())
-            out.append(line)
-    with open(path, "w") as f:
-        f.writelines(out)
+    run([CC, "-mabi=call0", "-c", asm, "-o", obj])
 
 
-def sections(elf):
-    """-> [(name, type, address, file offset, size)]"""
-    out = subprocess.check_output([READELF, "-S", "-W", elf], text=True)
-    found = re.findall(r"\]\s+(\.\S+)\s+(\S+)\s+([0-9a-f]+)\s+([0-9a-f]+)\s+([0-9a-f]+)", out)
-    return [(n, t, int(a, 16), int(o, 16), int(s, 16)) for n, t, a, o, s in found]
+def read_image(path):
+    """Memory from BASE on, from the sections of the ELF file."""
+    with open(path, "rb") as f:
+        elf = f.read()
+    order = "<" if elf[5] == 1 else ">"
+    shoff, = struct.unpack_from(order + "I", elf, 0x20)
+    shentsize, shnum, shstrndx = struct.unpack_from(order + "3H", elf, 0x2e)
+    headers = [struct.unpack_from(order + "6I", elf, shoff + i * shentsize) for i in range(shnum)]
+    names = headers[shstrndx][4]
+    image = bytearray()
+    for name, kind, _, addr, off, size in headers:
+        name = elf[names + name:elf.index(b"\0", names + name)].decode()
+        if kind != 1 or addr < BASE:            # SHT_PROGBITS
+            continue
+        data = elf[off:off + size]
+        if order == ">" and name.startswith((".literal", ".rodata", ".data")):
+            if size % 4:
+                sys.exit("error: " + name + " is not made of words")
+            data = struct.pack(f"<{size // 4}I", *struct.unpack(f">{size // 4}I", data))
+        start = addr - BASE
+        image.extend(bytes(max(0, start + size - len(image))))
+        image[start:start + size] = data
+    return image
 
 
 def main():
@@ -90,37 +98,15 @@ def main():
     out = os.environ.get("FW_OUT", os.path.join(ROOT, "out", "open_vcn.bin"))
     src = os.environ.get("FW_SRC", os.path.join(ROOT, "src", "xtensa"))
 
+    plugin = None if is_little_endian() else build_plugin(build)
     objs = [os.path.join(build, "start.o")]
     run([CC, "-mabi=call0", "-c", os.path.join(src, "start.S"), "-o", objs[0]])
     for name in os.environ.get("FW_SOURCES", "main.c engine.c h264.c hevc.c vp9.c encode.c enc_engine.c enc_color.c h264_enc.c hevc_enc.c").split():
-        base = os.path.join(build, name[:-2])
-        # No jump tables, merged stores or sub-word tables: wrong byte order.
-        run([CC, "-Os", "-Wall", "-ffreestanding", "-fno-builtin", "-fno-stack-protector", "-nostdlib",
-             "-mabi=call0", "-fno-jump-tables", "-fno-tree-switch-conversion", "-fno-store-merging",
-             "-S", os.path.join(src, name), "-o", base + ".s"])
-        fix_byte_order(base + ".s")
-        run([CC, "-mabi=call0", "-c", base + ".s", "-o", base + ".o"])
-        objs.append(base + ".o")
+        objs.append(os.path.join(build, name[:-2] + ".o"))
+        compile_file(os.path.join(src, name), objs[-1], plugin)
     run([LD, "--no-warn-execstack", "--no-warn-rwx-segments", "-T", os.path.join(src, "link.ld"), "-o", elf, *objs])
 
-    secs = sections(elf)
-    end = max(addr + size for _, _, addr, _, size in secs if addr >= BASE)
-    image = bytearray(end - BASE)
-    with open(elf, "rb") as f:
-        elf_data = f.read()
-    ro = [s for s in secs if s[0] == ".rodata"]
-    if ro and (ro[0][4] % 4 or ro[0][2] % 4):
-        sys.exit("error: .rodata holds sub-word data; byte order would be wrong")
-    for name, stype, addr, off, size in secs:
-        if stype == "NOBITS" or size == 0 or addr < BASE:
-            continue
-        data = bytearray(elf_data[off:off + size])
-        if name in SWAP_SECTIONS or name.startswith(".literal"):
-            for i in range(0, len(data) - 3, 4):
-                data[i:i + 4] = data[i:i + 4][::-1]
-        start = addr - BASE
-        image[start:start + len(data)] = data
-
+    image = read_image(elf)
     with open(code, "wb") as f:
         f.write(image)
 
