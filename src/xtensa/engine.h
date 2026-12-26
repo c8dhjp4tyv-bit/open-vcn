@@ -34,6 +34,21 @@ static inline u32 ue(void) { return vcpu_port(PORT_UE, 0); }
 static inline u32 se(void) { return vcpu_port(PORT_SE, 0); }
 static inline u32 u(u32 n) { return vcpu_port(PORT_U(n), 0); }
 
+/* Lists of registers and their values. */
+struct setting {
+    u32 r, value;
+};
+void set_all(const struct setting *s, u32 count);
+void buffer(u32 index, u32 value);
+void buffers(const struct setting *s, u32 count);
+#define SET(list)     set_all(list, sizeof(list) / sizeof(list[0]))
+#define BUFFERS(list) buffers(list, sizeof(list) / sizeof(list[0]))
+
+/* The size of a line buffer: lines and a kind (?). */
+static inline u32 lines(u32 n) { return (n << 4) | 6u; }
+void line_buffer(u32 r, u32 size_r, u32 tag, u32 start, u32 count);
+void indexed_line_buffer(u32 index, u32 size_index, u32 tag, u32 start, u32 count);
+
 void begin_common(u32 codec, u32 suvd_gate);
 void clocks_ready(void);
 void soft_reset(u32 units);
@@ -52,5 +67,8 @@ int units_idle(void);
 int wait_clear(u32 r);
 int memory_idle(void);
 void set_filter_size(u32 w8, u32 h4);
+void ref_table(u32 which, u32 index);
+void load_table(u32 bytes, u32 how);
+int block_taken(void);
 
 #endif

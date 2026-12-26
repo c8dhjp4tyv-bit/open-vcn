@@ -3,25 +3,6 @@
  * writer.  "?" as in engine.c. */
 #include "enc_engine.h"
 
-void set_all(const struct setting *s, u32 count)
-{
-    for (; count; count--, s++)
-        wr(s->r, s->value);
-}
-
-/* Line buffers and their limits, behind an index and a data register. */
-void buffer(u32 index, u32 value)
-{
-    wr(VCN_BUFFER_INDEX, index);
-    wr(VCN_BUFFER_DATA, value);
-}
-
-void buffers(const struct setting *s, u32 count)
-{
-    for (; count; count--, s++)
-        buffer(s->r, s->value);
-}
-
 /* The usual weight of a bit for each QP: 2 to the power of (QP - 12) / 6, rounded. */
 const u32 qp_weights[52] = {
     1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  2,  2,

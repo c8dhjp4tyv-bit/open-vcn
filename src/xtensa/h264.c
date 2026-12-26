@@ -38,6 +38,7 @@ enum { SPS_DIRECT_8X8 = 1, SPS_MBAFF = 2, SPS_FRAMES_ONLY = 4, SPS_NO_POC_DELTA 
 enum {
     PPS_T8X8 = 1,
     PPS_REDUNDANT = 2,
+    PPS_CONSTRAINED_INTRA = 4,
     PPS_DEBLOCK = 8,
     PPS_WEIGHT_B_SHIFT = 4,
     PPS_WEIGHT_P = 0x40,
@@ -50,9 +51,12 @@ enum { SLICE_P = 0, SLICE_B = 1, SLICE_I = 2 };
 /* Slice events. */
 #define PORT_SLICE_START(x, y) (((y) << 16) | ((x) << 8) | 0x1du)
 #define PORT_STOP              0xfu
-/* Result: bit 31 error, bits 13.. next macroblock, bits 8..12 the tag for
- * the next wait.  With a wrong tag the port returns too early. */
+/* The result has a tag for the next wait.  With a wrong tag the port returns too early. */
 #define PORT_SLICE_WAIT(type, tag) (0x1000cu | ((type) << 8) | ((tag) << 12))
+#define SLICE_RESULT_ERROR         BIT(31)
+#define SLICE_RESULT_NEXT(v)       (((v) >> 13) & 0x3ffffu) /* next macroblock */
+#define SLICE_RESULT_TAG(v)        (((v) >> 8) & 0x1fu)
+#define H264_SCALING_BYTES         224u
 
 static u32 avc8(u32 n) { return (job.avc[n >> 2] >> ((n & 3u) << 3)) & 255u; }
 
@@ -450,13 +454,16 @@ static volatile struct {
     u32 group, at, next, source, kind;
 } motion;
 
-/* The engine ignores the low 8 bits of the address of a field, so the bottom field
- * may start a few macroblocks later than the top field ends. */
-static u32 bottom_start(u32 field_mbs, u32 mb_bytes)
-{
-    u32 step = 256u / mb_bytes;
+/* Bytes of motion for each macroblock. */
+static u32 motion_unit(void) { return job.avc[AVC_LEVEL] >= 31u ? 64u : 128u; }
 
-    return (field_mbs + step - 1u) & ~(step - 1u);
+/* First macroblock of the bottom field's motion.  The engine ignores the low 8 bits of
+ * the address, so it may be a few macroblocks behind the end of the top field. */
+static u32 bottom_start(void)
+{
+    u32 field = (job.width >> 4) * (job.height >> 4) >> 1, step = 256u / motion_unit();
+
+    return (field + step - 1u) & ~(step - 1u);
 }
 
 static void find_motion(u32 first, u32 mx, u32 my, u32 mbw, u32 bottom_mb, int poc)
@@ -597,297 +604,448 @@ static void finish_row(void)
     wr(VCN_DEBLOCK_RESTART, 0);
 }
 
-/* One slice.  Returns the next macroblock address, or 0xffffffff. */
-static u32 decode_slice(u32 index, u32 next, u32 *spatial, u32 *lost)
-{
-    u32 pps = job.avc[AVC_PPS], w = job.width, h = job.height;
-    u32 mbw = w >> 4, mbh = h >> 4, mbs = mbw * mbh, sps = job.avc[AVC_SPS];
-    u32 stride = job.dpb_pitch, fsize = stride * h * 3u / 2u, cur = job.avc[AVC_CUR_SLOT];
-    /* Motion data per macroblock, kept for later B pictures.  Baseline has
-     * none; from level 3.1 on the stream may not use small partitions. */
-    u32 mvsize = job.avc[AVC_PROFILE] == 0u
-                     ? 0u
-                     : (mbs * (job.avc[AVC_LEVEL] >= 31u ? 128u : 192u) + 255u) & ~255u;
-    u32 max_fn = 1u << (avc8(AVC_LOG2_FN) + 4u);
-    u32 mvunit = job.avc[AVC_LEVEL] >= 31u ? 64u : 128u;
-    u32 bottom_mb = bottom_start(mbs >> 1, mvunit);
-    u32 direct_8x8 = sps & SPS_DIRECT_8X8; /* direct blocks take motion from corners */
-    u32 cabac = (pps >> 8) & 1u, wp = (pps >> 6) & 1u, wb = (pps >> 4) & 3u;
-    u32 nal = 0, first, type, idr, i, k, l, lists, idc = 0, qp, dbk = 0, denom = 0;
-    u32 mode, explicit_w, implicit_w, mx, my, end;
-    int alpha = 0, beta = 0, poc = (int)job.avc[AVC_POC];
+/* What we know of a slice.  `spatial` and `lost` stay from slice to slice. */
+struct slice {
+    u32 index, nal, first, type;
+    u32 lists;          /* reference lists: P has 1, B has 2 */
+    u32 weights, denom; /* WEIGHTS_* */
+    u32 spatial;        /* direct blocks take their motion from their neighbours */
+    u32 cabac_init, qp;
+    u32 no_deblock;
+    int alpha, beta, poc;
+    u32 x, y; /* first macroblock */
+    u32 lost; /* macroblocks are missing before this slice */
+};
 
-    for (k = 0; k < 64u; k++) { /* skip what is no slice */
+enum { WEIGHTS_NONE = 0, WEIGHTS_IMPLICIT = 1, WEIGHTS_EXPLICIT = 3 };
+enum { NAL_SLICE = 1, NAL_IDR = 5 };
+#define NO_SLICE 0xffffffffu
+
+static u32 nal_type(const struct slice *s) { return s->nal & 31u; }
+static u32 is_reference(const struct slice *s) { return s->nal & 0x60u; }
+static u32 blocks_wide(void) { return job.width >> 4; }
+static u32 blocks_high(void) { return job.height >> (pic.part == FRAME ? 4 : 5); }
+
+/* Bytes that one picture takes in the store. */
+static u32 picture_size(void) { return job.dpb_pitch * job.height * 3u / 2u; }
+
+/* Motion data that is kept for later B pictures.  Baseline has none; from level
+ * 3.1 on the stream may not use small partitions. */
+static u32 motion_size(void)
+{
+    u32 blocks = blocks_wide() * (job.height >> 4);
+
+    if (job.avc[AVC_PROFILE] == 0u)
+        return 0;
+    return (blocks * (job.avc[AVC_LEVEL] >= 31u ? 128u : 192u) + 255u) & ~255u;
+}
+
+/* Skip everything that is no slice. */
+static int find_slice(struct slice *s)
+{
+    u32 k, i;
+
+    for (k = 0; k < 64u; k++) {
         if (!wait_set(VCN_READER_STATUS, READER_READY))
-            return 0xffffffffu;
+            return 0;
         for (i = 0; vcpu_port(PORT_NAL_READY, 0u) == 0u; i++) {
             if (i > 2000u) {
-                if (index != 0u)
+                if (s->index != 0u)
                     finish_row();
-                return 0xffffffffu;
+                return 0;
             }
         }
-        nal = u(8u);
-        if ((nal & 31u) == 5u || (nal & 31u) == 1u)
-            break;
+        s->nal = u(8u);
+        if (nal_type(s) == NAL_IDR || nal_type(s) == NAL_SLICE)
+            return 1;
     }
-    if (k == 64u)
-        return 0xffffffffu;
-    idr = (nal & 31u) == 5u;
-    first = ue();
-    type = ue();
-    if (type >= 5u)
-        type -= 5u;
-    (void)ue(); /* pps id */
-    if (first >= mbs || type > 2u)
-        return 0xffffffffu;
-    if (index == 0u) {
-        wr(VCN_RESIDUAL_PITCH, stride);
-        wr(VCN_DEBLOCK_BLOCKS, 0x200000u | ((mbh - 1u) << 12) | ((mbw - 1u) << 4));
-        wr(VCN_UNKNOWN_40B, 1u);
-        wr(VCN_RESIDUAL_SIZE, 0x80000000u | (h << 16) | w);
-        wr(VCN_MV_SIZE, (mbh << 9) | mbw);
-        wr(VCN_MV_BLOCKS, mbs);
-        wr(VCN_INTER_PITCH, (h << 16) | stride);
-        wr(VCN_H264_PICTURE, (mbw << 8) | cabac);
-        wr(VCN_INTRA_MODE, (pps >> 2) & 1u); /* constrained intra prediction */
-    }
+    return 0;
+}
+
+static void setup_deblock_size(void)
+{
+    wr(VCN_DEBLOCK_BLOCKS, 0x200000u | ((blocks_high() - 1u) << 12) | ((blocks_wide() - 1u) << 4));
+}
+
+/* The engine wants the size before the rest of the first header is read. */
+static void setup_size(void)
+{
+    u32 pps = job.avc[AVC_PPS], w = job.width, h = job.height, mbw = w >> 4, mbh = h >> 4;
+
+    pic.part = FRAME;
+    wr(VCN_RESIDUAL_PITCH, job.dpb_pitch);
+    setup_deblock_size();
+    wr(VCN_UNKNOWN_40B, 1u);
+    wr(VCN_RESIDUAL_SIZE, 0x80000000u | (h << 16) | w);
+    wr(VCN_MV_SIZE, (mbh << 9) | mbw);
+    wr(VCN_MV_BLOCKS, mbw * mbh);
+    wr(VCN_INTER_PITCH, (h << 16) | job.dpb_pitch);
+    wr(VCN_H264_PICTURE, (mbw << 8) | (pps & PPS_CABAC ? 1u : 0u));
+    wr(VCN_INTRA_MODE, pps & PPS_CONSTRAINED_INTRA ? 1u : 0u);
+}
+
+/* The first part of slice_header() (7.3.3), up to what tells frame and field apart. */
+static int read_slice_start(struct slice *s, u32 next)
+{
+    u32 sps = job.avc[AVC_SPS];
+
+    s->first = ue();
+    s->type = ue();
+    if (s->type >= 5u)
+        s->type -= 5u;
+    (void)ue(); /* pic_parameter_set_id */
+    if (s->first >= blocks_wide() * (job.height >> 4) || s->type > SLICE_I)
+        return 0;
+    if (s->index == 0u)
+        setup_size();
     (void)u(avc8(AVC_LOG2_FN) + 4u); /* frame_num */
     pic.part = FRAME;
     if (!(sps & SPS_FRAMES_ONLY) && u(1u))
         pic.part = u(1u) ? BOTTOM : TOP;
     pic.mbaff = pic.part == FRAME && !(sps & SPS_FRAMES_ONLY) && (sps & SPS_MBAFF);
-    if (pic.part != FRAME) {
-        mbh >>= 1;
-        mbs >>= 1;
-        wr(VCN_DEBLOCK_BLOCKS, 0x200000u | ((mbh - 1u) << 12) | ((mbw - 1u) << 4));
-    }
-    pic.mbs = mbs;
+    if (pic.part != FRAME)
+        setup_deblock_size();
+    pic.mbs = blocks_wide() * blocks_high();
     if (pic.mbaff) /* the header counts pairs of macroblocks */
-        first <<= 1;
-    if (first >= mbs || first < next) /* no arbitrary order */
-        return 0xffffffffu;
-    if (first != next)
-        *lost = 1u;
-    if (pic.part == BOTTOM || (pic.part == FRAME && (int)job.avc[AVC_POC + 1u] < poc))
-        poc = (int)job.avc[AVC_POC + 1u];
+        s->first <<= 1;
+    if (s->first >= pic.mbs || s->first < next) /* no arbitrary order */
+        return 0;
+    if (s->first != next)
+        s->lost = 1;
+    return 1;
+}
+
+static void setup_part(struct slice *s)
+{
+    int top = (int)job.avc[AVC_POC], bottom = (int)job.avc[AVC_POC + 1u];
+
+    s->poc = pic.part == BOTTOM || (pic.part == FRAME && bottom < top) ? bottom : top;
     wr(VCN_RECON_FIELD, pic.part == FRAME ? 0u : pic.part == TOP ? 2u : 0x102u);
     wr(VCN_LINE_A(7), pic.mbaff ? 0x10000400u : 0x08000400u);
-    if (idr)
-        (void)ue();
+}
+
+/* The driver has these numbers already. */
+static void skip_order_count(void)
+{
+    u32 more = (job.avc[AVC_PPS] & PPS_POC_ORDER) && pic.part == FRAME;
+
     if (avc8(AVC_POC_TYPE) == 0u) {
-        (void)u(avc8(AVC_LOG2_POC) + 4u);
-        if ((pps & 0x80u) && pic.part == FRAME)
+        (void)u(avc8(AVC_LOG2_POC) + 4u); /* pic_order_cnt_lsb */
+        if (more)
             (void)se();
-    } else if (avc8(AVC_POC_TYPE) == 1u && !(sps & SPS_NO_POC_DELTA)) {
+    } else if (avc8(AVC_POC_TYPE) == 1u && !(job.avc[AVC_SPS] & SPS_NO_POC_DELTA)) {
         (void)se();
-        if ((pps & 0x80u) && pic.part == FRAME)
+        if (more)
             (void)se();
     }
-    if (pps & 2u)
-        (void)ue(); /* redundant_pic_cnt */
-    lists = type == 0u ? 1u : type == 1u ? 2u : 0u;
-    if (type == 1u)
-        *spatial = u(1u);
+}
+
+static int read_lists(struct slice *s)
+{
+    u32 l;
+
+    s->lists = s->type == SLICE_P ? 1u : s->type == SLICE_B ? 2u : 0u;
+    if (s->type == SLICE_B)
+        s->spatial = u(1u);
     list_len[0] = avc8(AVC_L0) + 1u;
     list_len[1] = avc8(AVC_L1) + 1u;
-    if (lists != 0u && u(1u)) {
+    if (s->lists != 0u && u(1u)) {
         list_len[0] = ue() + 1u;
-        if (lists == 2u)
+        if (s->lists == 2u)
             list_len[1] = ue() + 1u;
     }
     if (list_len[0] > 32u || list_len[1] > 32u)
-        return 0xffffffffu;
-    if (lists != 0u) {
-        init_list(0u, type, poc);
-        if (lists == 2u)
-            init_list(1u, 2u, poc);
-        for (l = 0; l < lists; l++)
-            modify_list(l, max_fn);
+        return 0;
+    if (s->lists != 0u) {
+        init_list(0u, s->type, s->poc);
+        if (s->lists == 2u)
+            init_list(1u, 2u, s->poc);
+        for (l = 0; l < s->lists; l++)
+            modify_list(l, 1u << (avc8(AVC_LOG2_FN) + 4u));
     }
-    explicit_w = (type == 0u && wp) || (type == 1u && wb == 1u);
-    implicit_w = type == 1u && wb == 2u;
-    if (explicit_w)
-        denom = read_weights(lists);
-    else if (implicit_w)
-        denom = (5u << 1) | (5u << 4);
-    if (nal & 0x60u) { /* dec_ref_pic_marking */
-        if (idr) {
-            (void)u(1u);
-            (void)u(1u);
-        } else if (u(1u)) {
-            for (i = 0; i < 64u; i++) {
-                u32 op = ue();
-                if (op == 0u || op > 6u)
-                    break;
-                if (op != 5u)
-                    (void)ue();
-                if (op == 3u)
-                    (void)ue();
-            }
+    return 1;
+}
+
+static void read_weighting(struct slice *s)
+{
+    u32 pps = job.avc[AVC_PPS], bipred = (pps >> PPS_WEIGHT_B_SHIFT) & 3u;
+
+    s->weights = WEIGHTS_NONE;
+    s->denom = 0;
+    if ((s->type == SLICE_P && (pps & PPS_WEIGHT_P)) || (s->type == SLICE_B && bipred == 1u)) {
+        s->weights = WEIGHTS_EXPLICIT;
+        s->denom = read_weights(s->lists);
+    } else if (s->type == SLICE_B && bipred == 2u) {
+        s->weights = WEIGHTS_IMPLICIT;
+        s->denom = (5u << 1) | (5u << 4);
+    }
+}
+
+/* dec_ref_pic_marking() is work for the driver. */
+static void skip_marking(const struct slice *s)
+{
+    u32 i, op;
+
+    if (!is_reference(s))
+        return;
+    if (nal_type(s) == NAL_IDR) {
+        (void)u(1u);
+        (void)u(1u);
+        return;
+    }
+    if (!u(1u))
+        return;
+    for (i = 0; i < 64u; i++) {
+        op = ue();
+        if (op == 0u || op > 6u)
+            break;
+        if (op != 5u)
+            (void)ue();
+        if (op == 3u)
+            (void)ue();
+    }
+}
+
+/* The rest of slice_header(). */
+static int read_slice_header(struct slice *s)
+{
+    u32 pps = job.avc[AVC_PPS];
+
+    if (nal_type(s) == NAL_IDR)
+        (void)ue(); /* idr_pic_id */
+    skip_order_count();
+    if (pps & PPS_REDUNDANT)
+        (void)ue(); /* redundant_pic_cnt */
+    if (!read_lists(s))
+        return 0;
+    read_weighting(s);
+    skip_marking(s);
+    s->cabac_init = s->no_deblock = 0;
+    s->alpha = s->beta = 0;
+    if ((pps & PPS_CABAC) && s->type != SLICE_I)
+        s->cabac_init = ue();
+    s->qp = 26u + se() + (u32)(int)(signed char)avc8(AVC_QP);
+    if (pps & PPS_DEBLOCK) {
+        s->no_deblock = ue();
+        if (s->no_deblock != 1u) {
+            s->alpha = (int)se();
+            s->beta = (int)se();
         }
     }
-    if (cabac && type != 2u)
-        idc = ue();
-    qp = 26u + se() + (u32)(int)(signed char)avc8(AVC_QP);
-    if (pps & 8u) {
-        dbk = ue();
-        if (dbk != 1u) {
-            alpha = (int)se();
-            beta = (int)se();
-        }
-    }
-    if (idc > 2u || qp > 51u)
-        return 0xffffffffu;
+    if (s->cabac_init > 2u || s->qp > 51u)
+        return 0;
     if (pic.mbaff) {
-        mx = (first >> 1) % mbw;
-        my = 2u * ((first >> 1) / mbw);
+        s->x = (s->first >> 1) % blocks_wide();
+        s->y = 2u * ((s->first >> 1) / blocks_wide());
     } else {
-        mx = first % mbw;
-        my = first / mbw;
+        s->x = s->first % blocks_wide();
+        s->y = s->first / blocks_wide();
     }
-    if (type == 1u)
-        find_motion(first, mx, my, mbw, bottom_mb, poc);
+    return 1;
+}
 
-    wr(VCN_H264_HEIGHT, mbh);
-    if (index == 0u) {
-        wr(VCN_UNKNOWN_531, 0u);
-        wr(VCN_INPUT_FORMAT, 0x26u);
-        wr(MDM_DMA_CMD, 0x40000000u);
-        wr(MDM_DMA_CMD, 0x01001b01u);
-        wr(MDM_DMA_CMD, 0x00009326u);
-        wr(VCN_DEBLOCK_SIZE, 0u);
-        wr(VCN_PARSER_CTRL, 0x00ff400bu);
-        wr(VCN_DPB_LUMA_OFFSET, cur * fsize); /* picture in the DPB */
-        wr(VCN_DPB_CHROMA_OFFSET, cur * fsize + stride * h);
-        wr(VCN_DPB_PITCH, (((stride >> 1) - 1u) << 16) | (stride - 1u));
-        wr(VCN_INTER_SIZE, (direct_8x8 ? 0x50000000u : 0x10000000u) |
-                               ((sps & SPS_FRAMES_ONLY) ? 0x20000000u : 0u) | (mbh << 17) | w);
+/* Once for each picture. */
+static void setup_picture(void)
+{
+    u32 sps = job.avc[AVC_SPS], pitch = job.dpb_pitch, at = job.avc[AVC_CUR_SLOT] * picture_size();
+
+    wr(VCN_UNKNOWN_531, 0u);
+    wr(VCN_INPUT_FORMAT, 0x26u);
+    load_table(H264_SCALING_BYTES, 0x9326u);
+    wr(VCN_DEBLOCK_SIZE, 0u);
+    wr(VCN_PARSER_CTRL, 0x00ff400bu);
+    wr(VCN_DPB_LUMA_OFFSET, at);
+    wr(VCN_DPB_CHROMA_OFFSET, at + pitch * job.height);
+    wr(VCN_DPB_PITCH, (((pitch >> 1) - 1u) << 16) | (pitch - 1u));
+    /* direct blocks can take their motion from the corners of 8x8 blocks */
+    wr(VCN_INTER_SIZE, (sps & SPS_DIRECT_8X8 ? 0x50000000u : 0x10000000u) |
+                           (sps & SPS_FRAMES_ONLY ? 0x20000000u : 0u) | (blocks_high() << 17) |
+                           job.width);
+}
+
+static u32 inter_lists(const struct slice *s)
+{
+    u32 v = 0x04000000u | (list_len[0] << 2) | s->weights;
+
+    v |= pic.part == FRAME ? 0u : pic.part == TOP ? 0x14000u : 0x18000u;
+    return s->type == SLICE_B ? v | (list_len[1] << 8) : v;
+}
+
+/* Where the reference pictures are, which entry of the lists is which picture, and the
+ * order counts. */
+static void setup_references(const struct slice *s)
+{
+    u32 l, i;
+
+    wr(VCN_INTER_LISTS, inter_lists(s));
+    wr(VCN_RECON_LAYOUT,
+       layout() | (s->type == SLICE_B && !is_reference(s) ? LAYOUT_NOT_REFERENCE : 0u));
+    ref_table(REF_TABLE_OFFSETS, 0);
+    for (i = 0; i <= last_slot || i <= avc8(AVC_NUM_REFS); i++)
+        wr(VCN_REF_TABLE_DATA, i * picture_size());
+    for (l = 0; l < s->lists; l++) {
+        for (i = 0; i < list_len[l]; i += 2u) {
+            u32 a = entry_word(l, i), b = i + 1u < list_len[l] ? entry_word(l, i + 1u) : 0u;
+
+            wr((l ? VCN_REF_LIST1 : VCN_REF_LIST0) + (i >> 1), a | (b << 8));
+        }
     }
-    if (index != 0u && !units_idle())
-        return 0xffffffffu;
-    mode = 0x04000000u | (list_len[0] << 2) | (explicit_w ? 3u : implicit_w ? 1u : 0u);
-    mode |= pic.part == FRAME ? 0u : pic.part == TOP ? 0x14000u : 0x18000u;
-    if (type == 1u)
-        mode |= list_len[1] << 8;
-    if (index == 0u || lists != 0u) {
-        wr(VCN_INTER_LISTS, mode);
-        wr(VCN_RECON_LAYOUT, layout() | ((type == 1u && !(nal & 0x60u)) ? 0x01000000u : 0u));
-        wr(VCN_REF_TABLE, REF_TABLE_OFFSETS);
-        wr(VCN_REF_TABLE_INDEX, 0u);
-        for (i = 0; i <= last_slot || i <= avc8(AVC_NUM_REFS); i++)
-            wr(VCN_REF_TABLE_DATA, i * fsize);
-        for (l = 0; l < lists; l++) { /* list entry -> picture */
-            for (i = 0; i < list_len[l]; i += 2u) {
-                u32 a = entry_word(l, i), b = i + 1u < list_len[l] ? entry_word(l, i + 1u) : 0u;
+    ref_table(REF_TABLE_POCS, 0);
+    for (l = 0; l < 2u; l++) {
+        for (i = 0; l < s->lists && i < list_len[l]; i++) {
+            wr(VCN_REF_TABLE_DATA, poc_word(entry(l, i)->poc));
+            wr(VCN_REF_TABLE_DATA, poc_word(entry(l, i)->poc2));
+        }
+        if (l == 0u)
+            wr(VCN_REF_TABLE_INDEX, 0x40u);
+    }
+}
 
-                wr((l ? VCN_REF_LIST1 : VCN_REF_LIST0) + (i >> 1), a | (b << 8));
+static void setup_weights(const struct slice *s)
+{
+    u32 l, i, k, implicit = s->weights == WEIGHTS_IMPLICIT;
+
+    if (s->weights == WEIGHTS_NONE)
+        return;
+    ref_table(REF_TABLE_WEIGHTS, 0);
+    for (l = 0; l < 2u; l++) {
+        for (i = 0; l < s->lists && i < list_len[l]; i++) {
+            for (k = 0; k < (implicit ? 2u : 1u); k++) {
+                wr(VCN_REF_TABLE_DATA, implicit ? 0x00804020u : weight[l][i][0]);
+                wr(VCN_REF_TABLE_DATA, implicit ? 0u : weight[l][i][1]);
             }
         }
-        wr(VCN_REF_TABLE, REF_TABLE_POCS);
-        wr(VCN_REF_TABLE_INDEX, 0u);
-        for (l = 0; l < 2u; l++) {
-            for (i = 0; l < lists && i < list_len[l]; i++) {
-                wr(VCN_REF_TABLE_DATA, poc_word(entry(l, i)->poc));
-                wr(VCN_REF_TABLE_DATA, poc_word(entry(l, i)->poc2));
-            }
-            if (l == 0u)
-                wr(VCN_REF_TABLE_INDEX, 0x40u);
-        }
+        if (l == 0u)
+            wr(VCN_REF_TABLE_INDEX, 0x40u);
     }
-    if (index == 0u)
+}
+
+/* What the units need before the slice starts. */
+static void setup_slice(const struct slice *s)
+{
+    u32 b = s->type == SLICE_B;
+
+    if (s->index == 0u || s->lists != 0u)
+        setup_references(s);
+    if (s->index == 0u)
         wr(VCN_UNKNOWN_4F8, 0x840u);
-    if (cabac)
+    if (job.avc[AVC_PPS] & PPS_CABAC)
         (void)vcpu_port(PORT_CABAC_START, 0u);
-    if (type == 1u)
-        wr(VCN_MOTION_READ_OFFSET, entry(1, 0)->slot * mvsize + motion.group * mvunit);
-    wr(VCN_MV_POSITION, (first << 16) | (my << 8) | mx);
-    if (type == 1u)
+    if (b)
+        wr(VCN_MOTION_READ_OFFSET,
+           entry(1, 0)->slot * motion_size() + motion.group * motion_unit());
+    wr(VCN_MV_POSITION, (s->first << 16) | (s->y << 8) | s->x);
+    if (b)
         wr(VCN_MV_COL_BLOCK, (motion.next << 14) | motion.at);
-    wr(VCN_DEBLOCK_SLICE, type | (pic.part << 3) | (pic.mbaff ? 0x40u : 0u));
-    wr(VCN_H264_SLICE,
-       (index << 16) | (qp << 8) | 0x40u | (idc << 4) | (pic.mbaff ? 8u : 0u) | type);
+    wr(VCN_DEBLOCK_SLICE, s->type | (pic.part << 3) | (pic.mbaff ? 0x40u : 0u));
+    wr(VCN_H264_SLICE, (s->index << 16) | (s->qp << 8) | 0x40u | (s->cabac_init << 4) |
+                           (pic.mbaff ? 8u : 0u) | s->type);
     wr(VCN_RESIDUAL_SLICE, pic.mbaff ? 1u : 0u);
-    (void)vcpu_port(PORT_SLICE_START(mx, my), 0u);
-    if (!units_idle())
-        return 0xffffffffu;
-    wr(VCN_H264_PPS, 0x00bf4000u | (direct_8x8 << 1) | (entropy_mode() << 24) |
-                         ((avc8(AVC_CB_QP) & 31u) << 3) | ((avc8(AVC_CR_QP) & 31u) << 8) |
-                         ((pps & 1u) ? 0x2001u : 0u) | (pic.part ? 4u : 0u));
-    wr(VCN_H264_DEBLOCK,
-       (dbk << 30) | (((u32)(beta * 2) & 31u) << 25) | (((u32)(alpha * 2) & 31u) << 21));
-    wr(VCN_H264_SLICE_QP,
-       0x40000u | (qp << 12) | list_len[0] | (type == 1u ? list_len[1] << 6 : 0u));
-    wr(VCN_INTER_LISTS, mode);
-    if (index == 0u) {
-        wr(VCN_MOTION_WRITE_OFFSET,
-           cur * mvsize + (pic.part == BOTTOM && mvsize ? bottom_mb * mvunit : 0u));
-        wr(VCN_UNKNOWN_512, 0u);
-        wr(VCN_MOTION_WRITE_ROW, 0x7ffu);
-        wr(VCN_MOTION_READ_ROW, 0xffu);
-    }
-    if (type != 1u)
-        wr(VCN_MV_COL_SOURCE, 0x1eu | (pic.part ? 0x20u : 0u) | (pic.mbaff ? 1u : 0u));
-    else
-        wr(VCN_MV_COL_SOURCE, motion.source);
-    if (explicit_w || implicit_w) {
-        wr(VCN_REF_TABLE, REF_TABLE_WEIGHTS);
-        wr(VCN_REF_TABLE_INDEX, 0u);
-        for (l = 0; l < 2u; l++) {
-            for (i = 0; l < lists && i < list_len[l]; i++) {
-                for (k = 0; k < (implicit_w ? 2u : 1u); k++) {
-                    wr(VCN_REF_TABLE_DATA, implicit_w ? 0x00804020u : weight[l][i][0]);
-                    wr(VCN_REF_TABLE_DATA, implicit_w ? 0u : weight[l][i][1]);
-                }
-            }
-            if (l == 0u)
-                wr(VCN_REF_TABLE_INDEX, 0x40u);
-        }
-    }
-    wr(VCN_INTER_MODE,
-       denom | ((wb == 2u ? 2u : 0u) << 7) | (*spatial << 9) | (pic.mbaff ? 1u : 0u));
+}
+
+/* Where the motion data of this picture goes. */
+static void setup_motion_store(void)
+{
+    u32 half = pic.part == BOTTOM && motion_size() ? bottom_start() * motion_unit() : 0u;
+
+    wr(VCN_MOTION_WRITE_OFFSET, job.avc[AVC_CUR_SLOT] * motion_size() + half);
+    wr(VCN_UNKNOWN_512, 0u);
+    wr(VCN_MOTION_WRITE_ROW, 0x7ffu);
+    wr(VCN_MOTION_READ_ROW, 0xffu);
+}
+
+/* The rest, for which the slice has to be under way. */
+static void setup_started_slice(const struct slice *s)
+{
+    u32 pps = job.avc[AVC_PPS], b = s->type == SLICE_B;
+
+    wr(VCN_H264_PPS, 0x00bf4000u | (job.avc[AVC_SPS] & SPS_DIRECT_8X8 ? 2u : 0u) |
+                         (entropy_mode() << 24) | ((avc8(AVC_CB_QP) & 31u) << 3) |
+                         ((avc8(AVC_CR_QP) & 31u) << 8) | (pps & PPS_T8X8 ? 0x2001u : 0u) |
+                         (pic.part ? 4u : 0u));
+    wr(VCN_H264_DEBLOCK, (s->no_deblock << 30) | (((u32)(s->beta * 2) & 31u) << 25) |
+                             (((u32)(s->alpha * 2) & 31u) << 21));
+    wr(VCN_H264_SLICE_QP, 0x40000u | (s->qp << 12) | list_len[0] | (b ? list_len[1] << 6 : 0u));
+    wr(VCN_INTER_LISTS, inter_lists(s));
+    if (s->index == 0u)
+        setup_motion_store();
+    wr(VCN_MV_COL_SOURCE,
+       b ? motion.source : 0x1eu | (pic.part ? 0x20u : 0u) | (pic.mbaff ? 1u : 0u));
+    setup_weights(s);
+    wr(VCN_INTER_MODE, s->denom |
+                           (((job.avc[AVC_PPS] >> PPS_WEIGHT_B_SHIFT) & 3u) == 2u ? 0x100u : 0u) |
+                           (s->spatial << 9) | (pic.mbaff ? 1u : 0u));
     wr(VCN_CUR_POC0, poc_word(job.avc[AVC_POC]));
     wr(VCN_CUR_POC1, poc_word(job.avc[AVC_POC + 1u]));
-    if (type == 1u) {
+    if (b) {
         wr(VCN_COL_KIND, motion.kind);
         wr(VCN_COL_POC0, poc_word(entry(1, 0)->poc));
         wr(VCN_COL_POC1, poc_word(entry(1, 0)->poc2));
     }
-    if (index == 0u) {
-        u32 v = CODEC_H264 | (entropy_mode() << 10);
-        (void)wait_clear(MDM_DMA_STATUS); /* scaling lists are in the engine */
-        wr(VCN_RESIDUAL_CTRL, v | 0x200u);
-        (void)wait_set(VCN_RESIDUAL_STATUS, 0x800u); /* and in use */
-        wr(VCN_RESIDUAL_CTRL, v);
-    }
-    vcpu_select(PORT_SLICE_WAIT((type == 0u   ? 2u
-                                 : type == 1u ? 4u
-                                              : 0u) |
-                                    (pic.mbaff ? 1u : 0u),
-                                slice_tag));
+}
+
+/* The scaling lists have arrived: let the engine use them. */
+static void take_scaling_lists(void)
+{
+    u32 v = CODEC_H264 | (entropy_mode() << 10);
+
+    (void)wait_clear(MDM_DMA_STATUS);
+    wr(VCN_RESIDUAL_CTRL, v | RESIDUAL_TAKE_LISTS);
+    (void)wait_set(VCN_RESIDUAL_STATUS, RESIDUAL_LISTS_TAKEN);
+    wr(VCN_RESIDUAL_CTRL, v);
+}
+
+/* Wait for the end.  Returns the next macroblock. */
+static u32 end_slice(const struct slice *s)
+{
+    u32 kind = s->type == SLICE_P ? 2u : s->type == SLICE_B ? 4u : 0u, end;
+
+    vcpu_select(PORT_SLICE_WAIT(kind | (pic.mbaff ? 1u : 0u), slice_tag));
     if (!slice_ends())
-        return 0xffffffffu;
+        return NO_SLICE;
     end = vcpu_result();
-    /* Slice done: take the event before the next slice is programmed. */
+    /* Take the event before the next slice is programmed. */
     (void)wait_set(VCN_PARSER_DONE, 1u);
     if (!wait_set(VCN_EVENT_STATUS, EVENT_SLICE_DONE))
-        return 0xffffffffu;
+        return NO_SLICE;
     wr(VCN_EVENT_ACK, EVENT_SLICE_DONE);
-    slice_tag = (end >> 8) & 0x1fu;
-    if (end >> 31)
-        return 0xffffffffu;
-    return (end >> 13) & 0x3ffffu;
+    slice_tag = SLICE_RESULT_TAG(end);
+    return end & SLICE_RESULT_ERROR ? NO_SLICE : SLICE_RESULT_NEXT(end);
+}
+
+/* One slice.  Returns the next macroblock address, or NO_SLICE. */
+static u32 decode_slice(struct slice *s, u32 next)
+{
+    if (!find_slice(s) || !read_slice_start(s, next))
+        return NO_SLICE;
+    setup_part(s);
+    if (!read_slice_header(s))
+        return NO_SLICE;
+    if (s->type == SLICE_B)
+        find_motion(s->first, s->x, s->y, blocks_wide(), bottom_start(), s->poc);
+    wr(VCN_H264_HEIGHT, blocks_high());
+    if (s->index == 0u)
+        setup_picture();
+    else if (!units_idle())
+        return NO_SLICE;
+    setup_slice(s);
+    (void)vcpu_port(PORT_SLICE_START(s->x, s->y), 0u);
+    if (!units_idle())
+        return NO_SLICE;
+    setup_started_slice(s);
+    if (s->index == 0u)
+        take_scaling_lists();
+    return end_slice(s);
 }
 
 /* Decode one H.264 frame or field.  Returns 1 when it is complete. */
 int h264_decode(void)
 {
-    u32 mbs, next = 0, index, spatial = 0, lost = 0, max_fn;
-    u32 frame;
+    struct slice s = { 0 };
+    u32 next = 0, index, frame;
 
     job.width = (job.width + 15u) & ~15u;
     job.height = (job.height + 15u) & ~15u;
-    mbs = (job.width >> 4) * (job.height >> 4);
     if (job.width < 16u || job.height < 16u || job.width > 4096u || job.height > 4096u ||
         avc8(AVC_CHROMA) != 1u || avc8(AVC_DEPTH_Y) || avc8(AVC_DEPTH_C) || avc8(AVC_FMO) ||
         avc8(AVC_LOG2_FN) > 12u || avc8(AVC_NUM_REFS) > 16u || avc8(AVC_LOG2_POC) > 12u ||
@@ -895,9 +1053,8 @@ int h264_decode(void)
         return 0; /* 4:2:2, 10 bit, FMO */
     if (job.dpb_pitch < job.width || !layout_supported(0))
         return 0; /* surface layout not tested */
-    max_fn = 1u << (avc8(AVC_LOG2_FN) + 4u);
-    load_refs(max_fn);
-    frame = job.dpb_pitch * job.height * 3u / 2u;
+    load_refs(1u << (avc8(AVC_LOG2_FN) + 4u));
+    frame = picture_size();
     for (index = 0; index < STORE_SLOTS && (index + 1u) * frame <= job.dpb_size; index++)
         ;
     find_places(index);
@@ -909,13 +1066,14 @@ int h264_decode(void)
         field_slots = 0;
     begin_picture();
     slice_tag = 0;
-    pic.mbs = mbs;
-    for (index = 0; index < mbs && next < pic.mbs; index++)
-        next = decode_slice(index, next, &spatial, &lost);
+    pic.part = FRAME;
+    pic.mbs = blocks_wide() * blocks_high();
+    for (; s.index < pic.mbs && next < pic.mbs; s.index++)
+        next = decode_slice(&s, next);
     if (next == pic.mbs && !units_idle()) /* the last macroblocks are still under way */
-        lost = 1;
+        s.lost = 1;
     end_picture();
     if (!(job.avc[AVC_SPS] & SPS_FRAMES_ONLY))
         save_field_slots();
-    return next == pic.mbs && !lost;
+    return next == pic.mbs && !s.lost;
 }
