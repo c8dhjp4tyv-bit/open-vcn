@@ -14,7 +14,12 @@ enum { PPS_DEPENDENT = 1, PPS_OUTPUT = 2, PPS_SIGN = 4, PPS_CABAC_INIT = 8, PPS_
        PPS_CHROMA_QP = 0x80, PPS_WP = 0x100, PPS_WB = 0x200, PPS_BYPASS = 0x400, PPS_TILES = 0x800, PPS_WPP = 0x1000, PPS_UNIFORM = 0x2000, PPS_LF_TILES = 0x4000, PPS_LF_SLICES = 0x8000,
        PPS_DB_OVERRIDE = 0x10000, PPS_DB_OFF = 0x20000, PPS_LIST_MOD = 0x40000, PPS_EXTENSION = 0x80000 };
 
-#define PORT_SLICE_END 0xeu
+#define PORT_SLICE_START(n)     (((n) << 8) | 0xdu)
+#define PORT_SLICE_END          0xeu
+#define PORT_DATA_END           0xcu
+/* What to do with the CABAC contexts. */
+#define PORT_CONTEXTS(what)     (((what) << 8) | 0xbu)
+enum { SAVE_SEGMENT = 1, LOAD_SEGMENT = 2, NEW_CONTEXTS = 4, SAVE_ROW = 8, LOAD_ROW = 16 };
 
 enum { SLICE_B = 0, SLICE_P = 1, SLICE_I = 2 };
 
@@ -110,6 +115,11 @@ static void setup_line_buffers(u32 cols, u32 log2ctb)
     }
 }
 
+/* Units that this codec needs. */
+#define CLOCKS (SUVD_SRE | SUVD_SIT | SUVD_SMP | SUVD_SCM | SUVD_SDB | SUVD_SRE_HEVC | \
+            SUVD_SIT_HEVC | SUVD_SCM_HEVC | SUVD_SDB_HEVC | SUVD_SCLR | SUVD_UVD_SC | \
+            SUVD_SIT_HEVC_DEC)
+
 static void begin_picture(u32 deep)
 {
     static const u32 ctx_users[] = {
@@ -120,19 +130,19 @@ static void begin_picture(u32 deep)
     };
     u32 i;
 
-    begin_common(0xcu, 0x1fd8aa0u);
+    begin_common(CODEC_HEVC, SUVD_ALL & ~CLOCKS);
     setup_surfaces();
     for (i = 0; i < 4u; i++)
         set_base(ctx_users[i], job.ctx.lo, job.ctx.hi);
     wr(VCN_SOURCE_PITCH, 0x7bu);
     wr(VCN_RECON_FIELD, 0);
-    wr(VCN_EVENT_ENABLE, 0x1000000u);             /* event: slice done */
+    wr(VCN_EVENT_ENABLE, EVENT_SLICE_DONE);
     wr(VCN_PARSER_CTRL, 0xff400cu);
     if (deep) {                         /* 16-bit target */
         wr(VCN_RECON_LAYOUT, layout() | 0xc000000u);
         wr(VCN_SOURCE_LAYOUT, 0x10800f0u);
     }
-    enable_picture_units(0xcu, 0xcu, deep ? 0x5000000cu : 0xcu);
+    enable_picture_units(CODEC_HEVC, CODEC_HEVC, (deep ? 0x50000000u : 0u) | CODEC_HEVC);
     wr(VCN_UNKNOWN_435, 0x3fu);
     wr(UVD_JOB_DONE, 0);
     clocks_ready();
@@ -508,21 +518,21 @@ static void setup_references(const struct header *h, const struct geometry *g)
 {
     u32 l, i, col;
 
-    pred_table(0x45, 0);
+    pred_table(REF_TABLE_OFFSETS, 0);
     for (i = 0; i < 17u; i++)
         wr(VCN_REF_TABLE_DATA, i < slot_count() ? i * g->frame : 0u);
     for (l = 0; l < 2u; l++) {
         for (i = 0; i < list_len[l]; i++)
             wr(VCN_REF_LIST0 + l * 16u + i, slot_of(list[l][i]) | (is_long_term(list[l][i]) << 7));
     }
-    pred_table(0x43, 0);
+    pred_table(REF_TABLE_POCS, 0);
     for (l = 0; l < 2u; l++) {
         if (l)
             wr(VCN_REF_TABLE_INDEX, 0x10);
         for (i = 0; i < list_len[l]; i++)
             wr(VCN_REF_TABLE_DATA, (u32)poc_of(list[l][i]));
     }
-    pred_table(0x41, 0);
+    pred_table(REF_TABLE_WEIGHTS, 0);
     for (l = 0; l < 2u; l++) {
         if (l)
             wr(VCN_REF_TABLE_INDEX, 0x20);
@@ -559,7 +569,7 @@ static void set_sample_size(u32 deep)
     wr(VCN_SAMPLE_FORMAT_3AA, deep ? 0x8320bu : 0x300bu);
     wr(VCN_SAMPLE_FORMAT_39F, deep ? 0x8320bu : 0x300bu);
     wr(VCN_SAMPLE_FORMAT_3AB, deep ? 0x380422u : 0x300422u);
-    table(7, deep ? 0x83a0du : 0x380du);
+    table(VCN_SURFACE_SAMPLE_FORMAT, deep ? 0x83a0du : 0x380du);
 }
 
 static void load_scaling_lists(void)
@@ -571,8 +581,8 @@ static void load_scaling_lists(void)
     wr(MDM_DMA_CMD, 0x01007b01u);            /* 992 bytes */
     wr(MDM_DMA_CMD, 0x8011u);
     (void)wait_clear(MDM_DMA_STATUS);
-    wr(VCN_RESIDUAL_CTRL, 0x20cu);
-    wr(VCN_RESIDUAL_CTRL, 0xcu);
+    wr(VCN_RESIDUAL_CTRL, 0x200u | CODEC_HEVC);
+    wr(VCN_RESIDUAL_CTRL, CODEC_HEVC);
 }
 
 static void setup_picture(const struct geometry *g)
@@ -713,27 +723,27 @@ static u32 next_block(struct block *b)
 static u32 block_port(const struct geometry *g, const struct block *b, u32 next_y, u32 start)
 {
     u32 x0 = col_at[b->col], x1 = col_at[b->col + 1u] - 1u, y0 = row_at[b->row], width = x1 + 1u - x0;
-    u32 x = b->x, y = b->y, old = b->at - start, port = 0xau;           /* old: blocks of the slice before this one */
+    u32 x = b->x, y = b->y, old = b->at - start, port = PORT_START_BLOCK;           /* old: blocks of the slice before this one */
     u32 numbers = g->log2ctb == 6u ? 2u : g->log2ctb == 5u ? 8u : 16u;
 
-    port |= (old & (numbers - 1u)) << 8;
-    port |= y == y0 ? 0x4000u : 0u;
-    port |= y + 1u == row_at[b->row + 1u] ? 0x8000u : 0u;
-    port |= next_y ? 0x10000u : 0u;
-    port |= x == 0u ? 0x04000000u : 0u;
-    port |= y == 0u ? 0x08000000u : 0u;
-    port |= x == x1 && x + 1u != g->cols ? 0x10000000u : 0u;
-    port |= x == x0 && x ? 0x20000000u : 0u;
-    port |= x == x0 && y == y0 ? 0x40000000u : 0u;
-    port |= old == 0u ? 0x80000000u : 0u;
+    port |= BLOCK_NUMBER(old & (numbers - 1u));
+    port |= y == y0 ? BLOCK_TILE_TOP : 0u;
+    port |= y + 1u == row_at[b->row + 1u] ? BLOCK_TILE_BOTTOM : 0u;
+    port |= next_y ? BLOCK_NEXT_BELOW : 0u;
+    port |= x == 0u ? BLOCK_PICTURE_LEFT : 0u;
+    port |= y == 0u ? BLOCK_PICTURE_TOP : 0u;
+    port |= x == x1 && x + 1u != g->cols ? BLOCK_BEFORE_TILE : 0u;
+    port |= x == x0 && x ? BLOCK_AFTER_TILE : 0u;
+    port |= x == x0 && y == y0 ? BLOCK_TILE_START : 0u;
+    port |= old == 0u ? BLOCK_SLICE_START : 0u;
     if (x != x0 && old >= 1u)
-        port |= 0x100000u;                              /* left */
+        port |= BLOCK_HAS_LEFT;
     if (y != y0 && old >= width)
-        port |= 0x200000u;                              /* above */
+        port |= BLOCK_HAS_ABOVE;
     if (y != y0 && x != x1 && old + 1u >= width)
-        port |= 0x400000u;                              /* above right */
+        port |= BLOCK_HAS_ABOVE_RIGHT;
     if (y != y0 && x != x0 && old >= width + 1u)
-        port |= 0x800000u;                              /* above left */
+        port |= BLOCK_HAS_ABOVE_LEFT;
     return port;
 }
 
@@ -749,11 +759,12 @@ static u32 decode_blocks(const struct header *h, const struct geometry *g)
     find_block(&b, h->address, g->cols);
     if (h->dependent && !(b.x == col_at[b.col] && b.y == row_at[b.row])) {
         /* contexts of the row above, or of the last segment */
-        (void)vcpu_port(!(wpp && b.x == col_at[b.col]) ? 0x20bu : g->cols > 1u ? 0x100bu : 0x40bu, 0);
+        (void)vcpu_port(!(wpp && b.x == col_at[b.col]) ? PORT_CONTEXTS(LOAD_SEGMENT) :
+                        g->cols > 1u ? PORT_CONTEXTS(LOAD_ROW) : PORT_CONTEXTS(NEW_CONTEXTS), 0);
     } else {
-        (void)vcpu_port(0x40bu, 0);                     /* new CABAC contexts */
+        (void)vcpu_port(PORT_CONTEXTS(NEW_CONTEXTS), 0);
         if (!h->dependent)
-            (void)vcpu_port((h->index << 8) | 0xdu, 0);
+            (void)vcpu_port(PORT_SLICE_START(h->index), 0);
     }
     for (;;) {
         u32 kind = 0, start = step;
@@ -763,7 +774,7 @@ static u32 decode_blocks(const struct header *h, const struct geometry *g)
             kind = next_block(&next);
         if (!block_taken())
             return 0;
-        (void)vcpu_port(((b.at == last ? 0u : kind ? next.x : b.x + 1u) << 24) | (b.y << 16) | (b.x << 8) | 9u, 0);
+        (void)vcpu_port(PORT_NEXT_BLOCK_HEVC(b.x, b.y, b.at == last ? 0u : kind ? next.x : b.x + 1u), 0);
         port = block_port(g, &b, next.y, start);
         if (b.at == last) {
             vcpu_select(port);                          /* nothing follows: no need to wait */
@@ -773,17 +784,17 @@ static u32 decode_blocks(const struct header *h, const struct geometry *g)
             return 0;
         end = vcpu_port(port, 0);
         if (wpp && b.x == col_at[b.col] + 1u)
-            (void)vcpu_port(0x80bu, 0);                 /* keep the contexts for the next row */
+            (void)vcpu_port(PORT_CONTEXTS(SAVE_ROW), 0);
         if (end) {
             if (pps & PPS_DEPENDENT)
-                (void)vcpu_port(0x10bu, 0);             /* and for the next segment */
+                (void)vcpu_port(PORT_CONTEXTS(SAVE_SEGMENT), 0);
             return b.at + 1u;
         }
         if (kind == 2u || (wpp && kind)) {
-            (void)vcpu_port(0xcu, 0);                   /* end of the data */
+            (void)vcpu_port(PORT_DATA_END, 0);
             (void)vcpu_port(PORT_CABAC_START, 0);
             /* a single column has no block above right to take them from */
-            (void)vcpu_port(kind == 2u || g->cols == 1u ? 0x40bu : 0x100bu, 0);
+            (void)vcpu_port(kind == 2u || g->cols == 1u ? PORT_CONTEXTS(NEW_CONTEXTS) : PORT_CONTEXTS(LOAD_ROW), 0);
         }
         b = next;
     }
@@ -791,9 +802,9 @@ static u32 decode_blocks(const struct header *h, const struct geometry *g)
 
 static int slice_done(void)
 {
-    if (!wait_set(VCN_EVENT_STATUS, 0x1000000u))
+    if (!wait_set(VCN_EVENT_STATUS, EVENT_SLICE_DONE))
         return 0;
-    wr(VCN_EVENT_ACK, 0x1000000u);
+    wr(VCN_EVENT_ACK, EVENT_SLICE_DONE);
     return units_idle() && memory_idle();
 }
 
@@ -806,7 +817,7 @@ static int decode_slices(const struct geometry *g)
 
     h.index = 0;
     while (at < blocks) {
-        if (!wait_set(VCN_READER_STATUS, 0x3fc00000u))
+        if (!wait_set(VCN_READER_STATUS, READER_READY))
             return 0;
         for (n = 0; !vcpu_port(PORT_NAL_READY, 0); n++) {
             if (n > 2000u)
@@ -821,7 +832,7 @@ static int decode_slices(const struct geometry *g)
         if (b.at != at)
             return 0;
         (void)vcpu_port(PORT_CABAC_START, 0);
-        ctx_wr(0xffu, 0);
+        ctx_wr(ixVCN_UNKNOWN(0xff), 0);
         if (at == 0u)
             setup_picture(g);
         else
@@ -831,7 +842,7 @@ static int decode_slices(const struct geometry *g)
                 return 0;
             setup_slice(&h, g);
         }
-        ctx_wr(0xffu, 0x998877u);
+        ctx_wr(ixVCN_UNKNOWN(0xff), 0x998877u);
         wr(VCN_DEBLOCK_MODE, 0);
         at = decode_blocks(&h, g);
         if (!at)
@@ -873,7 +884,7 @@ int hevc_decode(void)
         slot_count() > 17u || slots_from(1u) * g.frame > job.dpb_size)
         return 0;
     begin_picture(g.depth);
-    if (wait_set(VCN_READER_STATUS, 0x3fc00000u))
+    if (wait_set(VCN_READER_STATUS, READER_READY))
         ok = decode_slices(&g);
     if (g.depth) {                      /* the other codecs expect 8 bit */
         set_sample_size(0);

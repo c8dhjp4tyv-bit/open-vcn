@@ -38,6 +38,9 @@ enum { S_MAGIC = 0, S_FRAMES = 4, S_LAST = 8, S_MAPS = 12, S_SIZES = 16,        
 
 #define PORT_BOOL(p)    (((p) << 8) | 0xcu)
 #define PORT_PART(n)    (((n) << 6) | 4u)       /* next n bytes of the frame */
+#define PORT_PART_END   0xdu
+#define PORT_TILE(start, end)   (((end) << 20) | ((start) << 8) | 0xeu)     /* in units of 8 pixels */
+#define PORT_ADAPT      9u                      /* adapt the probabilities */
 #define SEPARATE_STORE  8u                      /* job flag: sizes of the store are in the message */
 #define SELECT          4u                      /* transform size per block */
 
@@ -194,8 +197,8 @@ static void copy_table(u32 table_reg, u32 offset, u32 to_memory)
     u32 n;
 
     wr(VCN_LINE_B(5), table_reg);
-    wr(MDM_DMA_CTL, 1);
-    (void)wait_set(MDM_DMA_CTL, 1);
+    wr(MDM_DMA_CTL, MDM_BYPASS);
+    (void)wait_set(MDM_DMA_CTL, MDM_BYPASS);
     wr(to_memory ? VCN_CTX_WRITE_OFFSET0 : VCN_CTX_READ_OFFSET0, offset);
     wr(to_memory ? VCN_CTX_WRITE_SIZE : VCN_CTX_READ_SIZE, 0xffu);
     wr(VCN_TABLE_COPY_340, 0);
@@ -226,6 +229,10 @@ struct frame { u32 cols, rows, tile_cols, tile_rows, deep, stride, height, luma,
 
 static u32 tile_start(u32 n, u32 log2, u32 blocks) { return (n * blocks) >> log2; }
 
+/* Units that this codec needs. */
+#define CLOCKS (SUVD_SRE | SUVD_SIT | SUVD_SMP | SUVD_SCM | SUVD_SDB | SUVD_SCLR | SUVD_UVD_SC | \
+            SUVD_SRE_VP9 | SUVD_SCM_VP9 | SUVD_SIT_VP9_DEC | SUVD_SDB_VP9)
+
 static void begin_picture(const struct frame *f)
 {
     static const u32 ctx_users[] = {
@@ -237,19 +244,19 @@ static void begin_picture(const struct frame *f)
     };
     u32 i;
 
-    begin_common(9u, 0x10f9fe0u);
+    begin_common(CODEC_VP9, SUVD_ALL & ~CLOCKS);
     setup_surfaces();
     for (i = 0; i < 5u; i++)
         set_base(ctx_users[i], job.ctx.lo, job.ctx.hi);
     wr(MDM_DMA_CTL, 0);
     wr(VCN_SOURCE_PITCH, 0x7bu);
-    wr(VCN_EVENT_ENABLE, 0x1000000u);
+    wr(VCN_EVENT_ENABLE, EVENT_SLICE_DONE);
     if (f->deep) {
         wr(VCN_RECON_LAYOUT, layout() | 0xc000000u);
         wr(VCN_SOURCE_LAYOUT, 0x10800f0u);
     }
     wr(VCN_PARSER_CTRL, 0xff4029u);
-    enable_picture_units(9u, 9u, f->deep ? 0x50000009u : 9u);
+    enable_picture_units(CODEC_VP9, CODEC_VP9, (f->deep ? 0x50000000u : 0u) | CODEC_VP9);
     wr(UVD_JOB_DONE, 0);
     clocks_ready();
     start_reader();
@@ -418,7 +425,7 @@ static void setup_references(const struct frame *f)
 {
     u32 i;
 
-    wr(VCN_REF_TABLE, 0x45u);
+    wr(VCN_REF_TABLE, REF_TABLE_OFFSETS);
     wr(VCN_REF_TABLE_INDEX, 0);
     for (i = 0; i < 3u; i++) {
         wr(VCN_REF_TABLE_DATA, msg8(REFS + i) * f->size);
@@ -516,7 +523,7 @@ static void setup_picture(const struct frame *f, u32 last, u32 odd, u32 odd_map,
     wr(VCN_MOTION_READ_ROW, (row >> 3) - 1u);
     wr(VCN_SAMPLE_FORMAT_3A9, f->deep ? 0x2680823u : 0x2600823u);
     wr(VCN_SAMPLE_FORMAT_3AB, f->deep ? 0x2580422u : 0x2500422u);
-    wr(MDM_DMA_CTL, 8);
+    wr(MDM_DMA_CTL, MDM_VP9_DEC_MODE);
     wr(VCN_MV_VP9_FRAME, (used_tiles(f) << 13) | 8u | (inter ? 1u : 0u) |
                ((flags() & F_SEGMENTS) ? 2u : 0u) |
                (have_map ? 4u : 0u) | (inter && prev ? 0x10u : 0u));
@@ -544,25 +551,25 @@ struct tile { u32 x0, x1, y0, y1; };
 /* The port that starts a block names its place and its neighbours. */
 static u32 block_port(const struct frame *f, const struct tile *t, u32 x, u32 y, u32 count)
 {
-    u32 last = x == t->x1 && y == t->y1, port = 0xau | ((count & 1u) << 8);
+    u32 last = x == t->x1 && y == t->y1, port = PORT_START_BLOCK | BLOCK_NUMBER(count & 1u);
     u32 next_y = x == t->x1 ? y + 1u : y;
 
-    port |= y == t->y0 ? 0x4000u : 0u;
-    port |= y == t->y1 ? 0x8000u : 0u;
+    port |= y == t->y0 ? BLOCK_TILE_TOP : 0u;
+    port |= y == t->y1 ? BLOCK_TILE_BOTTOM : 0u;
     if (last) {
         port |= 0x1000u;
         port |= x + 1u == f->cols && y + 1u == f->rows ? 0x2000u : 0u;
         next_y = x + 1u != f->cols ? t->y0 : y + 1u == f->rows ? 0u : y + 1u;
     }
-    port |= next_y ? 0x10000u : 0u;                     /* the next block is below the first row */
-    port |= x > t->x0 ? 0x100000u : 0u;                 /* left */
-    port |= y ? 0x200000u : 0u;                         /* above */
-    port |= y && x > t->x0 ? 0x800000u : 0u;            /* above left */
-    port |= x == 0u ? 0x04000000u : 0u;
-    port |= y == 0u ? 0x08000000u : 0u;
-    port |= x == t->x1 && x + 1u != f->cols ? 0x10000000u : 0u;
-    port |= x == t->x0 && x ? 0x20000000u : 0u;
-    port |= x == t->x0 && y == t->y0 ? 0xc0000000u : 0u;
+    port |= next_y ? BLOCK_NEXT_BELOW : 0u;
+    port |= x > t->x0 ? BLOCK_HAS_LEFT : 0u;
+    port |= y ? BLOCK_HAS_ABOVE : 0u;
+    port |= y && x > t->x0 ? BLOCK_HAS_ABOVE_LEFT : 0u;
+    port |= x == 0u ? BLOCK_PICTURE_LEFT : 0u;
+    port |= y == 0u ? BLOCK_PICTURE_TOP : 0u;
+    port |= x == t->x1 && x + 1u != f->cols ? BLOCK_BEFORE_TILE : 0u;
+    port |= x == t->x0 && x ? BLOCK_AFTER_TILE : 0u;
+    port |= x == t->x0 && y == t->y0 ? BLOCK_TILE_START | BLOCK_SLICE_START : 0u;
     return port;
 }
 
@@ -573,13 +580,13 @@ static int decode_tile(const struct frame *f, const struct tile *t, u32 after, u
     for (y = t->y0; y <= t->y1; y++) {
         for (x = t->x0; x <= t->x1; x++, (*count)++) {
             next = x < t->x1 ? x + 1u : y < t->y1 ? t->x0 : after;
-            (void)vcpu_port((next << 24) | (y << 16) | (x << 8) | 8u, 0);
+            (void)vcpu_port(PORT_NEXT_BLOCK_VP9(x, y, next), 0);
             if (!block_taken())
                 return 0;
             (void)vcpu_port(block_port(f, t, x, y, *count), 0);
         }
     }
-    (void)vcpu_port(0xdu, 0);
+    (void)vcpu_port(PORT_PART_END, 0);
     return 1;
 }
 
@@ -590,7 +597,7 @@ static int decode_tiles(const struct frame *f)
     u32 tiles = 1u << (f->tile_cols + f->tile_rows);
     struct tile t;
 
-    if (!wait_set(VCN_READER_STATUS, 0x3fc00000u))
+    if (!wait_set(VCN_READER_STATUS, READER_READY))
         return 0;
     (void)vcpu_port(PORT_CABAC_START, 0);
     for (n = 0; n < tiles; n++) {
@@ -603,11 +610,11 @@ static int decode_tiles(const struct frame *f)
         if (!block_taken())
             return 0;
         x = (t.x1 + 1u) * 8u;
-        (void)vcpu_port(((x < w8 ? x : w8) << 20) | (t.x0 << 11) | 0xeu, 0);
+        (void)vcpu_port(PORT_TILE(t.x0 << 3, x < w8 ? x : w8), 0);
         size = left;
         if (n + 1u < tiles) {
             for (i = 0, size = 0; i < 4u; i++)
-                size = (size << 8) | vcpu_port(0x800u, 0);
+                size = (size << 8) | vcpu_port(PORT_BYTE, 0);
             if (left < 4u || size > left - 4u)
                 return 0;
             left -= size + 4u;
@@ -618,7 +625,7 @@ static int decode_tiles(const struct frame *f)
         if (bit())                                      /* marker */
             return 0;
         if (t.y0 == t.y1 + 1u) {                        /* no blocks inside */
-            (void)vcpu_port(0xdu, 0);
+            (void)vcpu_port(PORT_PART_END, 0);
             continue;
         }
         if (!decode_tile(f, &t, n + 1u == tiles ? t.x1 : t.x1 + 1u == f->cols ? 0u : t.x1 + 1u, &count))
@@ -644,10 +651,10 @@ static int run_engine(const struct frame *f, u32 last, u32 odd, u32 odd_map, u32
     u32 i, ok = 0;
 
     begin_picture(f);
-    if (wait_set(VCN_READER_STATUS, 0x3fc00000u)) {
+    if (wait_set(VCN_READER_STATUS, READER_READY)) {
         reset_contexts();
         (void)vcpu_port(PORT_PART(skipped()), 0);
-        (void)vcpu_port(0xdu, 0);
+        (void)vcpu_port(PORT_PART_END, 0);
         table_at = map_data(job.scaling.lo, job.scaling.hi);
         for (i = 0; i < P_COEF; i += 4u)
             MEM32(table_at + i) = 0;
@@ -659,7 +666,7 @@ static int run_engine(const struct frame *f, u32 last, u32 odd, u32 odd_map, u32
         (void)vcpu_port(PORT_PART(job.vp9[FIRST_PART / 4]), 0);
         if (!bit()) {                                   /* marker */
             read_compressed_header();
-            (void)vcpu_port(0xdu, 0);
+            (void)vcpu_port(PORT_PART_END, 0);
             flush_data();
             setup_picture(f, last, odd, odd_map, have_map);
             ok = (u32)decode_tiles(f);
@@ -667,9 +674,9 @@ static int run_engine(const struct frame *f, u32 last, u32 odd, u32 odd_map, u32
         else
             flush_data();                               /* the fence must find nothing in the cache */
         if (ok) {
-            (void)vcpu_port(9u, 0);                     /* adapt the probabilities */
-            ok = wait_set(VCN_EVENT_STATUS, 0x1000000u);
-            wr(VCN_EVENT_ACK, 0x1000000u);
+            (void)vcpu_port(PORT_ADAPT, 0);
+            ok = wait_set(VCN_EVENT_STATUS, EVENT_SLICE_DONE);
+            wr(VCN_EVENT_ACK, EVENT_SLICE_DONE);
             ok = ok && units_idle() && memory_idle();
             if (flags() & F_REFRESH) {
                 wr(VCN_SAMPLE_FORMAT_3AB, 0x5422u);
@@ -744,7 +751,7 @@ static int replace_picture(struct frame *f, u32 last, u32 odd, u32 odd_map)
     job.vp9[FIRST_PART / 4] = FIRST;
     if (run_engine(f, last, odd, odd_map, 0))
         return 1;
-    soft_reset(0x39b12u);               /* very rarely it still hangs: all units */
+    soft_reset(SOFT_RESET_LBSI | SOFT_RESET_UDEC | SOFT_RESET_MPC | SOFT_RESET_EFC | SOFT_RESET_MPRD | SOFT_RESET_IDCT | SOFT_RESET_MIF | SOFT_RESET_LCM | SOFT_RESET_SUVD);               /* very rarely it still hangs: all units */
     return run_engine(f, last, odd, odd_map, 0);
 }
 
