@@ -28,11 +28,11 @@ host-test: build/vcntool build/selftest
 build/emu_run: emu/run.c emu/xtemu.c emu/xtemu.h | build
 	$(CC) $(CFLAGS) -o $@ emu/run.c emu/xtemu.c
 
-build/run_jobs: emu/run_jobs.c emu/xtemu.c emu/xtemu.h kmod/hil/vcn_hil.h | build
-	$(CC) $(CFLAGS) -D_GNU_SOURCE -static -o $@ emu/run_jobs.c emu/xtemu.c
+build/run_jobs: emu/run_jobs.c emu/ports.c emu/ports.h emu/xtemu.c emu/xtemu.h kmod/hil/vcn_hil.h | build
+	$(CC) $(CFLAGS) -D_GNU_SOURCE -static -o $@ emu/run_jobs.c emu/ports.c emu/xtemu.c
 
-build/run_enc: emu/run_enc.c emu/xtemu.c emu/xtemu.h kmod/hil/vcn_hil.h | build
-	$(CC) $(CFLAGS) -D_GNU_SOURCE -static -o $@ emu/run_enc.c emu/xtemu.c
+build/run_enc: emu/run_enc.c emu/ports.c emu/ports.h emu/xtemu.c emu/xtemu.h kmod/hil/vcn_hil.h | build
+	$(CC) $(CFLAGS) -D_GNU_SOURCE -static -o $@ emu/run_enc.c emu/ports.c emu/xtemu.c
 
 # Run the built firmware image in the Xtensa/VCN emulator.
 emu-test: build/emu_run
