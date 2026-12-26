@@ -168,7 +168,7 @@ static void motion_search(const struct shape *s)
     wr(VCN_INTER_LISTS, 4);
     wr(VCN_INTER_MODE, s->ten ? 0xaa10400u : 0xa10400u);
     wr(VCN_SEARCH_LIMIT_INDEX, 0x54u);
-    wr(VCN_SEARCH_LIMIT_DATA, MERGE); /* the rest of the value has to be the same as in 0x692 */
+    wr(VCN_SEARCH_LIMIT_DATA, MERGE); /* the rest of the value has to be the same as in VCN_SEARCH_MERGE */
 }
 
 static void picture(struct encoder *e, const struct shape *s)
