@@ -682,32 +682,38 @@ static void setup_picture(const struct geometry *g)
     wr(VCN_DPB_LUMA_OFFSET, cur * g->frame);
     wr(VCN_DPB_CHROMA_OFFSET, cur * g->frame + g->luma);
     wr(VCN_DPB_PITCH, (((g->stride >> 1) - 1u) << 16) | (g->stride - 1u));
-    wr(VCN_INTRA_MODE,
-       ((sps & SPS_SMOOTH) ? 0x100u : 0u) | (2u << c) | ((pps & PPS_CIP) ? 1u : 0u));
+    wr(VCN_INTRA_MODE, ((sps & SPS_SMOOTH) ? HEVC_INTRA_SMOOTHING : 0u) | HEVC_INTRA_CTB(c) |
+                           ((pps & PPS_CIP) ? INTRA_CONSTRAINED : 0u));
     wr(VCN_RESIDUAL_SIZE, 0x20000000u | (ht << 16) | w);
     if (sps & SPS_SCALING)
         load_scaling_lists();
-    wr(VCN_RESIDUAL_FORMAT, (g->depth * 0x11u) | ((sps & SPS_SCALING) ? 0x100u : 0u));
+    wr(VCN_RESIDUAL_FORMAT,
+       HEVC_RESIDUAL_DEPTH(g->depth) | ((sps & SPS_SCALING) ? HEVC_RESIDUAL_SCALING : 0u));
     wr(VCN_MV_TILES, ((tile_cols * tile_rows * 8u + n) << 2) | (c - 4u));
     wr(VCN_INTER_BLOCKS, ((((c - 4u) << 6) | (n << 3)) << 24) + ((ht >> 2) << 16) + w);
     wr(VCN_INTER_SIZE, ((ht >> 3) << 16) | w);
-    wr(VCN_HEVC_PPS, (c << 21) | ((pps & PPS_WPP) ? 0x20000u : 0u) |
-                         ((pps & PPS_BYPASS) ? 0x10000u : 0u) | ((log2qg - 2u - t) << 3) |
-                         ((pps & PPS_CU_QP) ? 4u : 0u) | ((pps & PPS_TSKIP) ? 2u : 0u) |
-                         ((pps & PPS_SIGN) ? 1u : 0u));
+    wr(VCN_HEVC_PPS, HEVC_PPS_LOG2_CTB(c) | ((pps & PPS_WPP) ? HEVC_PPS_WPP : 0u) |
+                         ((pps & PPS_BYPASS) ? HEVC_PPS_TRANSQUANT_BYPASS : 0u) |
+                         HEVC_PPS_LOG2_QG(log2qg - 2u - t) |
+                         ((pps & PPS_CU_QP) ? HEVC_PPS_CU_QP_DELTA : 0u) |
+                         ((pps & PPS_TSKIP) ? HEVC_PPS_TRANSFORM_SKIP : 0u) |
+                         ((pps & PPS_SIGN) ? HEVC_PPS_SIGN_HIDING : 0u));
     wr(VCN_PARSER_SIZE, (ht << 16) | w);
     wr(VCN_HEVC_SPS,
-       0x100u | (g->depth * 0x11u) | ((msg8(DEPTH_INTER) + 1u) << 23) |
-           ((msg8(DEPTH_INTRA) + 1u) << 20) | ((sps & SPS_AMP) ? 0x80000u : 0u) |
-           ((sps & SPS_PCM) ? 0x400u | (msg8(PCM_Y) << 11) | (msg8(PCM_C) << 15) : 0u));
-    wr(VCN_HEVC_BLOCK_SIZES,
-       (0x10000u << (2u * n - 1u)) | (n << 12) | (t << 6) | ((max_tb - 2u) << 4) |
-           (msg8(MIN_CB) << 2) | (c - 3u) |
-           ((sps & SPS_PCM) ? (msg8(PCM_MIN) << 10) | ((msg8(PCM_MIN) + msg8(PCM_DIFF)) << 8)
+       0x100u | HEVC_SPS_DEPTH(g->depth) | HEVC_SPS_DEPTH_INTER(msg8(DEPTH_INTER) + 1u) |
+           HEVC_SPS_DEPTH_INTRA(msg8(DEPTH_INTRA) + 1u) | ((sps & SPS_AMP) ? HEVC_SPS_AMP : 0u) |
+           ((sps & SPS_PCM) ? HEVC_SPS_PCM | HEVC_SPS_PCM_LUMA_BITS(msg8(PCM_Y)) |
+                                  HEVC_SPS_PCM_CHROMA_BITS(msg8(PCM_C))
                             : 0u));
+    wr(VCN_HEVC_BLOCK_SIZES,
+       HEVC_TBS_IN_CTB(2u * n) | HEVC_TBS_IN_ROW(n) | HEVC_MIN_TB(t) | HEVC_MAX_TB(max_tb - 2u) |
+           HEVC_MIN_CB(msg8(MIN_CB)) | HEVC_CTB(c - 3u) |
+           ((sps & SPS_PCM)
+                ? HEVC_PCM_MIN(msg8(PCM_MIN)) | HEVC_PCM_MAX(msg8(PCM_MIN) + msg8(PCM_DIFF))
+                : 0u));
     set_filter_size(w >> 3, ht >> 2);
     wr(VCN_DEBLOCK_BLOCKS,
-       ((n << 24) | ((c - 4u) << 22)) | ((rows - 1u) << 12) | ((cols - 1u) << 4));
+       DEBLOCK_LOG2_TBS(n) | DEBLOCK_LOG2_CTB(c - 4u) | DEBLOCK_ROWS(rows) | DEBLOCK_COLS(cols));
     wr(VCN_CTX_WRITE_SIZE, 0xbff07ffu);
     wr(VCN_CTX_READ_SIZE, 0xbff07ffu);
     wr(VCN_MOTION_WRITE_OFFSET, cur * g->motion);
@@ -716,22 +722,23 @@ static void setup_picture(const struct geometry *g)
 
 static void setup_slice(const struct header *h, const struct geometry *g)
 {
+    const u32 pps = job.hevc[PPS_FLAGS / 4], across_tiles = PPS_TILES | PPS_LF_TILES;
     u32 c = g->log2ctb, sps = job.hevc[SPS_FLAGS / 4], t = msg8(MIN_TB), n = c - 2u - t;
     u32 inter = h->type != SLICE_I, qp_cb = msg8(CB_QP), qp_cr = msg8(CR_QP), pred;
 
     if (!inter)
         list_len[0] = list_len[1] = 0;
     wr(VCN_HEVC_DEBLOCK,
-       (t << 21) | (h->sao << 24) | (h->lf_across << 20) |
-           ((job.hevc[PPS_FLAGS / 4] & (PPS_TILES | PPS_LF_TILES)) == (PPS_TILES | PPS_LF_TILES)
-                ? 0x80000u
-                : 0u) |
-           ((h->tc & 15u) << 14) | ((h->beta & 15u) << 10) | (h->no_deblock << 18) |
-           ((sps & SPS_PCM_NO_LF) ? 0x800000u : 0u) | ((qp_cr & 31u) << 5) | (qp_cb & 31u));
-    wr(VCN_HEVC_SLICE, (h->lf_across << 17) | (h->merge << 14) | (h->cabac_flip << 13) |
-                           (h->mvd_l1_zero << 12) | (h->sao << 2) | h->type |
-                           (inter ? (list_len[0] - 1u) << 4 : 0u) |
-                           (list_len[1] ? (list_len[1] - 1u) << 8 : 0u));
+       DEBLOCK_MIN_TB(t) | DEBLOCK_SAO(h->sao) | (h->lf_across ? DEBLOCK_ACROSS_SLICES : 0u) |
+           ((pps & across_tiles) == across_tiles ? DEBLOCK_ACROSS_TILES : 0u) | DEBLOCK_TC(h->tc) |
+           DEBLOCK_BETA(h->beta) | (h->no_deblock ? DEBLOCK_OFF : 0u) |
+           ((sps & SPS_PCM_NO_LF) ? DEBLOCK_NOT_PCM : 0u) | DEBLOCK_CR_OFFSET(qp_cr) |
+           DEBLOCK_CB_OFFSET(qp_cb));
+    wr(VCN_HEVC_SLICE, HEVC_SLICE_FILTER_ACROSS(h->lf_across) | HEVC_SLICE_MERGE(h->merge) |
+                           HEVC_SLICE_CABAC_INIT(h->cabac_flip) |
+                           HEVC_SLICE_MVD_L1_ZERO(h->mvd_l1_zero) | HEVC_SLICE_SAO(h->sao) |
+                           h->type | (inter ? HEVC_SLICE_L0(list_len[0] - 1u) : 0u) |
+                           (list_len[1] ? HEVC_SLICE_L1(list_len[1] - 1u) : 0u));
     wr(VCN_HEVC_SLICE_QP, h->qp);
     wr(VCN_CTX_WRITE_OFFSET0, g->scratch + 0x6000u);
     wr(VCN_CTX_READ_OFFSET0, g->scratch + 0x6000u);
@@ -743,17 +750,17 @@ static void setup_slice(const struct header *h, const struct geometry *g)
     wr(VCN_MV_COL_SOURCE, (inter ? 0u : 0x20u) | (h->tmvp && inter ? 0xcu : 0x1eu));
     wr(VCN_RESIDUAL_SLICE, ((1u << (2u * n + 8u)) + (((qp_cb + h->cb) & 31u) << 17)) |
                                (((qp_cr + h->cr) & 31u) << 22) | (n << 4) | (h->type << 1));
-    pred = (g->depth * 0x5000000u) | (h->merge << 21) | ((msg8(MERGE) + 2u) << 15) |
-           (h->type << 10) | h->denom;
+    pred = (g->depth * 0x5000000u) | HEVC_INTER_MERGE(h->merge) |
+           HEVC_INTER_PARALLEL_MERGE(msg8(MERGE) + 2u) | (h->type << 10) | h->denom;
     if (inter) {
-        pred |= only_past() ? 0x4000u : 0u;
+        pred |= only_past() ? HEVC_INTER_ONLY_PAST : 0u;
         if (h->tmvp)
-            pred |= h->col_l1 ? 0x1000u : 0x3000u;
+            pred |= h->col_l1 ? HEVC_INTER_COL_L1 : HEVC_INTER_COL_L0;
     }
     wr(VCN_INTER_MODE, pred);
     wr(VCN_CUR_POC0, job.hevc[CUR_POC / 4]);
-    wr(VCN_INTER_LISTS,
-       (0x4000000u << g->depth) | (list_len[1] << 8) | (list_len[0] << 2) | h->weighted);
+    wr(VCN_INTER_LISTS, (0x4000000u << g->depth) | INTER_L1(list_len[1]) | INTER_L0(list_len[0]) |
+                            INTER_WEIGHTS(h->weighted));
     wr(VCN_UNKNOWN_4F6, 0x80u << g->depth);
 }
 
