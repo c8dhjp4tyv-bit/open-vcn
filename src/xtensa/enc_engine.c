@@ -109,7 +109,7 @@ static void finish(void)
     wr(VCN_UNKNOWN_3BA, 0);
 }
 
-void encoder_surfaces(volatile struct encoder *e, u32 p_picture, u32 limit)
+void encoder_surfaces(struct encoder *e, u32 p_picture, u32 limit)
 {
     static const u32 configs[] = {
         UVD_MIF_RECON1_ADDR_CONFIG,  UVD_MIF_RECON1_UV_ADDR_CONFIG, UVD_MIF_CURR_ADDR_CONFIG,
@@ -163,13 +163,13 @@ void encoder_surfaces(volatile struct encoder *e, u32 p_picture, u32 limit)
 }
 
 /* Order of the colours in memory. */
-void input_layout(volatile struct encoder *e)
+void input_layout(struct encoder *e)
 {
     table(VCN_SURFACE_INPUT_ORDER, e->input.packing >= 7u ? 0x5au : 0x52u);
 }
 
 /* Samples of 10 bit come in 16 bits, in the upper ones. */
-void encoder_input(volatile struct encoder *e, u32 convert)
+void encoder_input(struct encoder *e, u32 convert)
 {
     u32 wide = e->input.packing == PACKING_P010;
 
@@ -211,7 +211,7 @@ static struct {
     u32 on, lo, hi, first, window;
 } map;
 
-void start_qp_map(volatile struct encoder *e)
+void start_qp_map(struct encoder *e)
 {
     map.on = e->qp_map.type != 0u && (e->qp_map.address_hi | e->qp_map.address_lo) != 0u;
     map.hi = e->qp_map.address_hi;
@@ -289,8 +289,8 @@ void fill_byte(void)
 
 /* The driver sends the slice header as pieces of bits to copy, with gaps for
  * what only the firmware knows; `gap` writes those. */
-int write_header(volatile struct encoder *e, void (*gap)(volatile struct encoder *, u32, u32, int),
-                 u32 first, int qp_delta)
+int write_header(struct encoder *e, void (*gap)(struct encoder *, u32, u32, int), u32 first,
+                 int qp_delta)
 {
     enum { STEP_END = 0, STEP_COPY = 1 };
     u32 step, at = 0;
@@ -358,7 +358,7 @@ int encoder_end(struct encoder_result *r)
 }
 
 /* How much of the buffer the picture may fill, counted from its start. */
-u32 encoder_limit(volatile struct encoder *e)
+u32 encoder_limit(struct encoder *e)
 {
     u32 limit = e->stream.size;
 
@@ -369,7 +369,7 @@ u32 encoder_limit(volatile struct encoder *e)
 }
 
 /* What both codecs ask of the job. */
-int encoder_accepts(volatile struct encoder *e, u32 limit)
+int encoder_accepts(struct encoder *e, u32 limit)
 {
     u32 tiling = e->picture.tiling;
 

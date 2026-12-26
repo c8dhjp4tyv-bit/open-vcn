@@ -41,7 +41,7 @@ enum {
     P_HEVC_DEBLOCK = 0x100003,
 };
 
-static volatile struct encoder enc;
+static struct encoder enc;
 static struct addr session;
 
 /* The session buffer keeps `enc` between two jobs. */
@@ -50,7 +50,7 @@ static void load_session(void)
     u32 p = map_data(session.lo, session.hi), i;
 
     for (i = 0; i < sizeof(enc) / 4u; i++)
-        ((volatile u32 *)&enc)[i] = MEM32(p + i * 4u);
+        ((u32 *)&enc)[i] = MEM32(p + i * 4u);
 }
 
 static void save_session(void)
@@ -58,7 +58,7 @@ static void save_session(void)
     u32 p = map_data(session.lo, session.hi), i;
 
     for (i = 0; i < sizeof(enc) / 4u; i++)
-        MEM32(p + i * 4u) = ((volatile u32 *)&enc)[i];
+        MEM32(p + i * 4u) = ((u32 *)&enc)[i];
     flush_data();
 }
 
@@ -67,7 +67,7 @@ static void clear_session(void)
     u32 i;
 
     for (i = 0; i < sizeof(enc) / 4u; i++)
-        ((volatile u32 *)&enc)[i] = 0;
+        ((u32 *)&enc)[i] = 0;
 }
 
 static void reset_rate(void)
@@ -247,7 +247,7 @@ static void encode_picture(u32 vmid, u32 task, u32 feedbacks)
     flush_data();
 }
 
-static void copy(volatile u32 *to, u32 count, u32 p, u32 have)
+static void copy(u32 *to, u32 count, u32 p, u32 have)
 {
     u32 i;
 
@@ -255,7 +255,7 @@ static void copy(volatile u32 *to, u32 count, u32 p, u32 have)
         to[i] = MEM32(p + i * 4u);
 }
 
-#define TAKE(member) copy((volatile u32 *)&enc.member, sizeof(enc.member) / 4u, p + 8u, words)
+#define TAKE(member) copy((u32 *)&enc.member, sizeof(enc.member) / 4u, p + 8u, words)
 
 void encode_ib(u32 vmid, u32 lo, u32 hi, u32 dwords)
 {

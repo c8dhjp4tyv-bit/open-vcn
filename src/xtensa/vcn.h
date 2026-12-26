@@ -7,11 +7,7 @@
 typedef unsigned int u32;
 typedef unsigned char u8;
 
-/*
- * The compiler is big-endian and the processor is little-endian (see
- * scripts/build_fw.py).  Memory that is read in other units than it was
- * written must be volatile, or the compiler picks the wrong bytes.
- */
+/* Memory that the driver or the engine can change, and registers. */
 #define MEM32(a) (*(volatile u32 *)(a))
 #define MEM8(a)  (*(volatile u8 *)(a))
 
@@ -52,7 +48,7 @@ struct job {
     u32 has_store;
     u32 store[8]; /* start of rvcn_dec_message_dynamic_dpb_t */
 };
-extern volatile struct job job;
+extern struct job job;
 
 /* start.S */
 void dcache_flush(u32 addr);
