@@ -49,6 +49,17 @@ static void cmd(struct vcn *c, uint32_t id, uint64_t va)
 { iw(c, 0x504, (uint32_t)va); iw(c, 0x505, (uint32_t)(va >> 32)); iw(c, 0x503, id << 1); }
 static void m32(struct vcn *c, uint32_t off, uint32_t v) { w32(c, MSGVA + off, v); }
 
+/* What the firmware left in memory: session, message with tables and feedback. */
+static uint32_t memory_sum(struct vcn *c)
+{
+    const uint64_t at[2] = { SESVA, MSGVA };
+    uint32_t v = 2166136261u, i, k;
+
+    for (k = 0; k < 2; k++)
+        for (i = 0; i < 0x4000; i += 4) v = (v ^ gpu_r32(c, 0, at[k] + i)) * 16777619u;
+    return v;
+}
+
 static int rd(struct vcn *c, uint32_t r, uint32_t *v) { (void)c; (void)r; (void)v; return 0; }
 
 static int submit(struct vcn *c, uint32_t seq)
@@ -210,6 +221,7 @@ begin:
         if (!getenv("NOCNTL")) iw(c, 0x506, 1);
         ok += (uint32_t)submit(c, k + 2);
         good += gpu_r32(c, 0, MSGVA + 0x1800 + 20);          /* what the firmware reports */
+        if (mock && c->trace) fprintf(c->trace, "M  %08x\n", memory_sum(c));
         if (c->stop) break;
         if (field != 1) fwrite(gpu_ptr(c, 0, DTVA), 1, hdr[5], o);
     }
