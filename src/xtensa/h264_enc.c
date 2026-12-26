@@ -327,10 +327,15 @@ static int end_slice(u32 blocks)
            flush(0x4020000u) & flush(0x4020000u) & wait_idle(MDM_ENC_PIPE_BUSY, BUSY_PIPE);
 }
 
+/* Units that the encoder needs, and those for the motion search. */
+#define CLOCKS (SUVD_SIT | SUVD_SCM | SUVD_SDB | SUVD_SIT_HEVC | SUVD_SCM_HEVC | \
+                SUVD_SDB_H264 | SUVD_ENT | SUVD_SIT_HEVC_ENC | SUVD_SITE | SUVD_EFC)
+#define CLOCKS_SEARCH (SUVD_SMP | SUVD_IME)
+
 int h264_encode(volatile struct encoder *e, u32 vmid, u32 qp, struct encoder_result *r)
 {
     u32 w = e->init[1], h = e->init[2], p_picture = e->picture[0] == PICTURE_P, mbw = w >> 4, mbh = h >> 4;
-    u32 blocks = mbw * mbh, position, start, i, rgb = (u32)input_is_rgb(e), loaded, ahead, count, older, busy = rgb ? 0x1180u : BUSY_FETCH, first = 0, end = 0;
+    u32 blocks = mbw * mbh, position, start, i, rgb = (u32)input_is_rgb(e), loaded, ahead, count, older, busy = rgb ? BUSY_FETCH | BUSY_EFC : BUSY_FETCH, first = 0, end = 0;
     u32 per_slice = e->slices[0] == 0u && e->slices[1] >= 4u ? e->slices[1] : blocks, limit = encoder_limit(e);
     u32 apart = p_picture && rd(UVD_VERSION) == VERSION_PS5;
     int ok;
@@ -342,7 +347,7 @@ int h264_encode(volatile struct encoder *e, u32 vmid, u32 qp, struct encoder_res
     if (blocks % per_slice && blocks % per_slice < 3u)
         per_slice = blocks;
     start_qp_map(e);
-    encoder_begin(0x1bu, p_picture ? 0xfdf272e1u : 0xfdf372e5u, e->misc[1] ? 0x80u : 0u);
+    encoder_begin(CODEC_H264 | CODEC_ENCODE, p_picture ? ~(CLOCKS | CLOCKS_SEARCH) : ~CLOCKS, e->misc[1] ? 0x80u : 0u);
     encoder_surfaces(e, p_picture, limit);
     picture(e, w, h, p_picture);
 
@@ -352,15 +357,15 @@ int h264_encode(volatile struct encoder *e, u32 vmid, u32 qp, struct encoder_res
     wr(VCN_ACTIVITY_CTRL, (rgb ? 0x20184215u : 0x184215u) | (e->quality[0] ? ACTIVITY_ON : 0u) | (((mbh - 1u) & 3u) << 15));
     if (rgb)
         ok &= wait_idle(VCN_EFC_BUSY, ~0u);
-    table(0x15, ((e->init[4] & 15u) << 22) | ((e->init[3] >> 3 & 1u) << 18) | position);
-    table(0x16, (rgb ? 0x4a00000u : 0xa00000u) | (rgb && e->output[2] ? 0x1000000u : 0u) | position);
+    table(VCN_SURFACE_ENC_PADDING, ((e->init[4] & 15u) << 22) | ((e->init[3] >> 3 & 1u) << 18) | position);
+    table(VCN_SURFACE_ENC_SIZE, (rgb ? 0x4a00000u : 0xa00000u) | (rgb && e->output[2] ? 0x1000000u : 0u) | position);
     if (rgb) {
         input_layout(e);
-        table(0x25, 0);
-        table(0x23, 0x100u);
-        table(0x24, 0x100u);
+        table(VCN_SURFACE_UNKNOWN(0x25), 0);
+        table(VCN_SURFACE_UNKNOWN(0x23), 0x100u);
+        table(VCN_SURFACE_UNKNOWN(0x24), 0x100u);
     }
-    table(0x17, 0x3e0740u);
+    table(VCN_SURFACE_UNKNOWN(0x17), 0x3e0740u);
     wr(VCN_FETCH, 0x80000000u);
     ok &= wait_idle(MDM_ENC_PIPE_BUSY, busy);
     if (rgb) {                          /* the colours take one more step */
@@ -403,7 +408,7 @@ int h264_encode(volatile struct encoder *e, u32 vmid, u32 qp, struct encoder_res
         count = loaded - i == ahead ? group(loaded, mbw, rgb) : 0u;
         older = p_picture && (i & 7u) == 0u;
         loaded += count;
-        wr(VCN_H264_ENC_WAIT, 0x3du | (count ? 0x80u : 0u) | (count && rgb ? 0x1000u : 0u) | (older ? 0x100u : 0u));
+        wr(VCN_H264_ENC_WAIT, BUSY_PIPE | (count ? BUSY_RD_CUR : 0u) | (count && rgb ? BUSY_EFC : 0u) | (older ? BUSY_RD_REF : 0u));
         if (count || older)
             wr(VCN_H264_ENC_FETCH, fetch(i, mbw, count, older));
         if (i == first + 2u && !(first && apart)) {     /* now the slice before is written */
@@ -419,7 +424,7 @@ int h264_encode(volatile struct encoder *e, u32 vmid, u32 qp, struct encoder_res
     wr(VCN_UNKNOWN_4A8, 0);
     wr(VCN_UNKNOWN_4AA, 0);
     start = p_picture ? 0x4000000u : 0x8000000u;
-    ok &= wait_idle(MDM_ENC_PIPE_BUSY, BUSY_PIPE | (p_picture ? busy : busy & ~0x100u));
+    ok &= wait_idle(MDM_ENC_PIPE_BUSY, BUSY_PIPE | (p_picture ? busy : busy & ~BUSY_RD_REF));
     ok &= flush(start | 0x1090000u | ((end - first) & 1u ? 0x40000000u : 0u));
     count = loaded - blocks == ahead ? group(loaded, mbw, rgb) : 0u;
     older = p_picture && (blocks & 7u) == 0u;

@@ -221,7 +221,7 @@ static void picture(volatile struct encoder *e, const struct shape *s)
 
     wr(VCN_ACTIVITY_SIZE, (s->rows << 21) | (s->cols << 12) | (s->activity ? 0x111u : 0u));
     if (!s->ten)
-        table(8, 0x8020010u);
+        table(VCN_SURFACE_UNKNOWN(8), 0x8020010u);
     wr(VCN_MV_SIZE, (s->rows << 15) | s->w);
     wr(VCN_MV_TILES, 0x12u);
     wr(VCN_MV_SLICE_START, 0);
@@ -437,7 +437,7 @@ static int read_activity(const struct shape *s, u32 n)
 
     if (!s->activity || n >= s->blocks)
         return 1;
-    ok = wait_idle(MDM_ENC_PIPE_BUSY, 0x11000u);
+    ok = wait_idle(MDM_ENC_PIPE_BUSY, BUSY_EFC | BUSY_MIF_RD_CUR);
     (void)rd(VCN_UNKNOWN_197);
     extra = (int)rd(VCN_ACTIVITY_QP) >> 22;
     for (i = VCN_UNKNOWN_199; i <= VCN_UNKNOWN_19B; i++)
@@ -612,10 +612,10 @@ static void header_gap(volatile struct encoder *e, u32 what, u32 first, int qp_d
         push(e->deblock[0] ? 1u : 0u, 1);
 }
 
-#define BUSY_COLOURS    0x1080u
-#define BUSY_SEARCH     0x1181u
-#define BUSY_MODES      0x10bcu
-#define BUSY_ALL        0x11bdu
+#define BUSY_COLOURS    (BUSY_RD_CUR | BUSY_EFC)
+#define BUSY_SEARCH     (BUSY_IME | BUSY_FETCH | BUSY_EFC)
+#define BUSY_MODES      (BUSY_SIT | BUSY_WRITER | BUSY_COLOURS)
+#define BUSY_ALL        (BUSY_SEARCH | BUSY_MODES)
 
 static void start_slice(const struct shape *s, u32 n)
 {
@@ -627,7 +627,7 @@ static int slice_header(volatile struct encoder *e, const struct shape *s, u32 n
 {
     if (n) {
         fill_byte();
-        wr(VCN_WRITER_CMD, 1);
+        wr(VCN_WRITER_CMD, WRITER_PUSH);
     }
     return write_header(e, header_gap, n, (int)slice_qp(s, n) - 26);
 }
@@ -734,6 +734,11 @@ static int encode_blocks(volatile struct encoder *e, const struct shape *s)
     return wait_idle(MDM_ENC_PIPE_BUSY, BUSY_ALL);
 }
 
+/* Units that the encoder needs, and those for the motion search. */
+#define CLOCKS (SUVD_SIT | SUVD_SCM | SUVD_SDB | SUVD_SIT_HEVC | SUVD_SCM_HEVC | \
+                SUVD_SDB_HEVC | SUVD_ENT | SUVD_SIT_HEVC_ENC | SUVD_SITE | SUVD_EFC)
+#define CLOCKS_SEARCH (SUVD_SMP | SUVD_IME | SUVD_IME_HEVC)
+
 int hevc_encode(volatile struct encoder *e, u32 qp, struct encoder_result *r)
 {
     struct shape s;
@@ -770,7 +775,7 @@ int hevc_encode(volatile struct encoder *e, u32 qp, struct encoder_result *r)
     s.to = s.from + (e->refresh[2] & 0xffffu);
     plan_merge(e, &s);
     start_qp_map(e);
-    encoder_begin(0x1cu, s.p ? 0xfcf26ae1u : 0xfdf36ae5u, s.ten ? 0x50000000u : 0u);
+    encoder_begin(CODEC_HEVC | CODEC_ENCODE, s.p ? ~(CLOCKS | CLOCKS_SEARCH) : ~CLOCKS, s.ten ? 0x50000000u : 0u);
     encoder_surfaces(e, s.p, limit);
     picture(e, &s);
     ok = wait_idle(MDM_ENC_PIPE_BUSY, BUSY_ANY) & wait_idle(VCN_MEM_BUSY, 2u);
@@ -783,6 +788,6 @@ int hevc_encode(volatile struct encoder *e, u32 qp, struct encoder_result *r)
     (void)rd(VCN_BITS_START);
     (void)rd(VCN_UNKNOWN_70A);
     fill_byte();
-    wr(VCN_WRITER_CMD, 1);
+    wr(VCN_WRITER_CMD, WRITER_PUSH);
     return encoder_end(r);
 }

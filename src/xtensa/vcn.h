@@ -20,12 +20,7 @@ typedef unsigned char u8;
 
 /* UVD_GFX10_ADDR_CONFIG, in the part of the registers the driver uses. */
 
-#define VERSION_2_2        0x20002u
-#define VERSION_PS5        0x2001bu
 
-#define STATUS_READY       2u
-#define STATUS_DECODE      0x24u        /* bit 2 tells the driver that we are busy */
-#define STATUS_ENCODE      0x44u
 
 static inline void memw(void) { __asm__ __volatile__("memw" ::: "memory"); }
 static inline void wr(u32 r, u32 v) { REG(r) = v; memw(); }

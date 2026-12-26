@@ -18,6 +18,7 @@ enum { SLICE_P = 0, SLICE_B = 1, SLICE_I = 2 };
 
 /* Slice events. */
 #define PORT_SLICE_START(x, y)  (((y) << 16) | ((x) << 8) | 0x1du)
+#define PORT_STOP               0xfu
 /* Result: bit 31 error, bits 13.. next macroblock, bits 8..12 the tag for
  * the next wait.  With a wrong tag the port returns too early. */
 #define PORT_SLICE_WAIT(type, tag) (0x1000cu | ((type) << 8) | ((tag) << 12))
@@ -37,8 +38,8 @@ static void enable_units(void)
     u32 m = entropy_mode();
 
     wr(VCN_PARSER_CTRL, 0xff400bu);
-    enable_picture_units((m << 6) | 0xbu, (m << 10) | 0xbu, (m << 6) | 0xbu);
-    wr(VCN_EVENT_ENABLE, 0x1000000u);             /* event: slice done */
+    enable_picture_units((m << 6) | CODEC_H264, (m << 10) | CODEC_H264, (m << 6) | CODEC_H264);
+    wr(VCN_EVENT_ENABLE, EVENT_SLICE_DONE);
     wr(UVD_JOB_DONE, 0);
 }
 
@@ -73,6 +74,10 @@ static void setup_line_buffers(void)
     }
 }
 
+/* Units that this codec needs. */
+#define CLOCKS (SUVD_SRE | SUVD_SIT | SUVD_SMP | SUVD_SCM | SUVD_SDB | SUVD_SRE_H264 | \
+            SUVD_SIT_H264 | SUVD_SCM_H264 | SUVD_SDB_H264 | SUVD_SCLR | SUVD_UVD_SC)
+
 static void begin_picture(void)
 {
     static const u32 unused[] = {
@@ -88,15 +93,15 @@ static void begin_picture(void)
     };
     u32 i;
 
-    begin_common(0xbu, 0x1ff9540u);
+    begin_common(CODEC_H264, SUVD_ALL & ~CLOCKS);
     if (job.fresh) {                    /* the reader needs one dry start */
         wr(VCN_PARSER_CTRL, 0xff402bu);
         start_reader();
         clocks_ready();
         reset_units();
         clear_events();
-        soft_reset(2u);
-        wr(UVD_CGC_CTRL, 1);
+        soft_reset(SOFT_RESET_LBSI);
+        wr(UVD_CGC_CTRL, CGC_DYN_CLOCK_MODE);
         setup_bitstream();
         job.fresh = 0;
     }
@@ -501,7 +506,7 @@ static int slice_ends(void)
     u32 n, at, last = 0xffffffffu;
 
     for (n = 0; n < 100000u; n++) {
-        if (rd(VCN_EVENT_STATUS) & 0x1000000u)
+        if (rd(VCN_EVENT_STATUS) & EVENT_SLICE_DONE)
             return 1;
         at = rd(VCN_PARSER_POSITION);
         if (at != last) {
@@ -518,7 +523,7 @@ static void finish_row(void)
 {
     u32 mbw = job.width >> 4, row, mode_5, mode_6, x;
 
-    (void)vcpu_port(0xfu, 0);
+    (void)vcpu_port(PORT_STOP, 0);
     (void)wait_clear(VCN_DEBLOCK_STATUS);
     (void)memory_idle();
     row = (rd(VCN_PARSER_POSITION) >> 16) & 0xffu;
@@ -531,8 +536,8 @@ static void finish_row(void)
     wr(VCN_DEBLOCK_MODE, 8);
     for (x = 0; x < mbw; x++)
         wr(VCN_DEBLOCK_PUT, (row << 8) | x | (x + 1u == mbw ? 0x80000000u : 0u));
-    (void)wait_set(VCN_EVENT_STATUS, 0x1000000u);
-    wr(VCN_EVENT_ACK, 0x1000000u);
+    (void)wait_set(VCN_EVENT_STATUS, EVENT_SLICE_DONE);
+    wr(VCN_EVENT_ACK, EVENT_SLICE_DONE);
     (void)wait_clear(VCN_DEBLOCK_STATUS);
     wr(VCN_DEBLOCK_CTRL, mode_6);
     wr(VCN_DEBLOCK_MODE, 0);
@@ -560,7 +565,7 @@ static u32 decode_slice(u32 index, u32 next, u32 *spatial, u32 *lost)
     int alpha = 0, beta = 0, poc = (int)job.avc[AVC_POC];
 
     for (k = 0; k < 64u; k++) {              /* skip what is no slice */
-        if (!wait_set(VCN_READER_STATUS, 0x3fc00000u))
+        if (!wait_set(VCN_READER_STATUS, READER_READY))
             return 0xffffffffu;
         for (i = 0; vcpu_port(PORT_NAL_READY, 0u) == 0u; i++) {
             if (i > 2000u) {
@@ -714,7 +719,7 @@ static u32 decode_slice(u32 index, u32 next, u32 *spatial, u32 *lost)
     if (index == 0u || lists != 0u) {
         wr(VCN_INTER_LISTS, mode);
         wr(VCN_RECON_LAYOUT, layout() | ((type == 1u && !(nal & 0x60u)) ? 0x01000000u : 0u));
-        wr(VCN_REF_TABLE, 0x45u);                  /* picture offsets */
+        wr(VCN_REF_TABLE, REF_TABLE_OFFSETS);
         wr(VCN_REF_TABLE_INDEX, 0u);
         for (i = 0; i <= last_slot || i <= avc8(AVC_NUM_REFS); i++)
             wr(VCN_REF_TABLE_DATA, i * fsize);
@@ -725,7 +730,7 @@ static u32 decode_slice(u32 index, u32 next, u32 *spatial, u32 *lost)
                 wr((l ? VCN_REF_LIST1 : VCN_REF_LIST0) + (i >> 1), a | (b << 8));
             }
         }
-        wr(VCN_REF_TABLE, 0x43u);                  /* picture order counts */
+        wr(VCN_REF_TABLE, REF_TABLE_POCS);
         wr(VCN_REF_TABLE_INDEX, 0u);
         for (l = 0; l < 2u; l++) {
             for (i = 0; l < lists && i < list_len[l]; i++) {
@@ -767,7 +772,7 @@ static u32 decode_slice(u32 index, u32 next, u32 *spatial, u32 *lost)
     else
         wr(VCN_MV_COL_SOURCE, motion.source);
     if (explicit_w || implicit_w) {
-        wr(VCN_REF_TABLE, 0x41u);
+        wr(VCN_REF_TABLE, REF_TABLE_WEIGHTS);
         wr(VCN_REF_TABLE_INDEX, 0u);
         for (l = 0; l < 2u; l++) {
             for (i = 0; l < lists && i < list_len[l]; i++) {
@@ -789,7 +794,7 @@ static u32 decode_slice(u32 index, u32 next, u32 *spatial, u32 *lost)
         wr(VCN_COL_POC1, poc_word(entry(1, 0)->poc2));
     }
     if (index == 0u) {
-        u32 v = 0xbu | (entropy_mode() << 10);
+        u32 v = CODEC_H264 | (entropy_mode() << 10);
         (void)wait_clear(MDM_DMA_STATUS);           /* scaling lists are in the engine */
         wr(VCN_RESIDUAL_CTRL, v | 0x200u);
         (void)wait_set(VCN_RESIDUAL_STATUS, 0x800u);     /* and in use */
@@ -801,9 +806,9 @@ static u32 decode_slice(u32 index, u32 next, u32 *spatial, u32 *lost)
     end = vcpu_result();
     /* Slice done: take the event before the next slice is programmed. */
     (void)wait_set(VCN_PARSER_DONE, 1u);
-    if (!wait_set(VCN_EVENT_STATUS, 0x01000000u))
+    if (!wait_set(VCN_EVENT_STATUS, EVENT_SLICE_DONE))
         return 0xffffffffu;
-    wr(VCN_EVENT_ACK, 0x01000000u);
+    wr(VCN_EVENT_ACK, EVENT_SLICE_DONE);
     slice_tag = (end >> 8) & 0x1fu;
     if (end >> 31)
         return 0xffffffffu;
