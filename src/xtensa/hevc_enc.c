@@ -7,29 +7,29 @@
 /* Weight of a bit against distortion for each QP, divided by 4, in key pictures:
  * 3/4 of qp_weights. */
 static const u32 key_weights[52] = {
-    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3,
+    1, 1, 1, 1, 1, 1, 1, 1, 1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  2,  2,  2,  2,  2,  3,  3,  3,
     4, 4, 5, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 17, 19, 22, 24, 27, 30, 34, 38, 43, 48, 54, 61, 68,
 };
 static const u32 *const weights[2] = { key_weights, qp_weights };
 
 /* Kinds of blocks to try (?), see plan_merge(). */
-#define MERGE           0xfff0f0ffu
-#define NO_MERGE        0xfff1f1ffu     /* bit 16 for 16x16, bit 8 for 32x32 */
-#define DETAIL_BITS     320u
-#define FULL_PICTURES   16u
+#define MERGE         0xfff0f0ffu
+#define NO_MERGE      0xfff1f1ffu /* bit 16 for 16x16, bit 8 for 32x32 */
+#define DETAIL_BITS   320u
+#define FULL_PICTURES 16u
 
 struct shape {
     u32 w, h, cols, rows, blocks, p;
     u32 per_slice;
-    u32 sao, slots;                     /* blocks that fit into the engine at once */
-    u32 seen_w, seen_h;                 /* without the padding */
-    u32 qp;                             /* without the QP map */
-    u32 ten, rgb;                       /* 10 bit output, RGB input */
-    u32 thorough;                       /* search longer */
-    u32 amp, steps;                     /* asymmetric halves; which parts of a pixel motion may have */
-    u32 v22;                            /* see encoder_is_22() */
-    u32 activity;                       /* busy blocks get a higher QP */
-    u32 refresh, from, to;              /* stripe of intra blocks: 1 rows, 2 columns */
+    u32 sao, slots;        /* blocks that fit into the engine at once */
+    u32 seen_w, seen_h;    /* without the padding */
+    u32 qp;                /* without the QP map */
+    u32 ten, rgb;          /* 10 bit output, RGB input */
+    u32 thorough;          /* search longer */
+    u32 amp, steps;        /* asymmetric halves; which parts of a pixel motion may have */
+    u32 v22;               /* see encoder_is_22() */
+    u32 activity;          /* busy blocks get a higher QP */
+    u32 refresh, from, to; /* stripe of intra blocks: 1 rows, 2 columns */
 };
 
 static u32 weight_of(u32 qp, u32 p)
@@ -56,7 +56,9 @@ static u32 weight_10bit(u32 qp)
 /* Grows by the factor 4 every 6 QPs. */
 static u32 skip_limit(u32 qp)
 {
-    static const u32 last[6] = { 0x55555, 0x6b836, 0x87755, 0xaaaab, 0xd706d, 0x10eeaa };       /* QP 46 to 51 */
+    static const u32 last[6] = {
+        0x55555, 0x6b836, 0x87755, 0xaaaab, 0xd706d, 0x10eeaa
+    }; /* QP 46 to 51 */
     u32 n = 51u - qp, shift = 2u * (n / 6u), v = last[5u - n % 6u];
 
     return shift ? (v + (1u << (shift - 1u)) - 1u) >> shift : v;
@@ -151,12 +153,8 @@ static void line_buffers(volatile struct encoder *e, const struct shape *s)
 static void motion_search(const struct shape *s)
 {
     static const struct setting speed[] = {
-        { VCN_SEARCH_TABLE_INDEX, 4 },
-        { VCN_SEARCH_TABLE_DATA, 4 },
-        { VCN_SEARCH_TABLE_INDEX, 5 },
-        { VCN_SEARCH_TABLE_DATA, 0 },
-        { VCN_UNKNOWN_694, 0x10 },
-        { VCN_UNKNOWN_693, 0x805 },
+        { VCN_SEARCH_TABLE_INDEX, 4 }, { VCN_SEARCH_TABLE_DATA, 4 }, { VCN_SEARCH_TABLE_INDEX, 5 },
+        { VCN_SEARCH_TABLE_DATA, 0 },  { VCN_UNKNOWN_694, 0x10 },    { VCN_UNKNOWN_693, 0x805 },
     };
 
     wr(VCN_SEARCH_SIZE, 0x98000000u | (s->h >> 2 << 16) | s->w);
@@ -172,7 +170,7 @@ static void motion_search(const struct shape *s)
     wr(VCN_INTER_LISTS, 4);
     wr(VCN_INTER_MODE, s->ten ? 0xaa10400u : 0xa10400u);
     wr(VCN_SEARCH_LIMIT_INDEX, 0x54u);
-    wr(VCN_SEARCH_LIMIT_DATA, MERGE);                  /* the rest of the value has to be the same as in 0x692 */
+    wr(VCN_SEARCH_LIMIT_DATA, MERGE); /* the rest of the value has to be the same as in 0x692 */
 }
 
 static void picture(volatile struct encoder *e, const struct shape *s)
@@ -199,22 +197,14 @@ static void picture(volatile struct encoder *e, const struct shape *s)
         { VCN_BUFFER_MAP_4FA, 0x130330 },
     };
     static const struct setting credits_b[] = {
-        { VCN_BUFFER_MAP_48B, 0x6263525 },
-        { VCN_BUFFER_MAP_494, 0x16221415 },
-        { VCN_BUFFER_MAP_495, 0x33322018 },
-        { VCN_BUFFER_MAP_49B, 0x34 },
-        { VCN_BUFFER_MAP_6CF, 0x16221415 },
-        { VCN_BUFFER_MAP_6D0, 0x341718 },
-        { VCN_UNKNOWN_54E, 0x60b },
-        { VCN_UNKNOWN_54F, 0x4299aa5 },
+        { VCN_BUFFER_MAP_48B, 0x6263525 },  { VCN_BUFFER_MAP_494, 0x16221415 },
+        { VCN_BUFFER_MAP_495, 0x33322018 }, { VCN_BUFFER_MAP_49B, 0x34 },
+        { VCN_BUFFER_MAP_6CF, 0x16221415 }, { VCN_BUFFER_MAP_6D0, 0x341718 },
+        { VCN_UNKNOWN_54E, 0x60b },         { VCN_UNKNOWN_54F, 0x4299aa5 },
     };
     static const struct setting clear[] = {
-        { VCN_SEARCH_TABLE_INDEX, 0 },
-        { VCN_SEARCH_TABLE_DATA, 0 },
-        { VCN_UNKNOWN_6D8, 0 },
-        { VCN_UNKNOWN_4A3, 0 },
-        { VCN_SEARCH_LIMIT_INDEX, 0 },
-        { VCN_SEARCH_LIMIT_DATA, 0 },
+        { VCN_SEARCH_TABLE_INDEX, 0 }, { VCN_SEARCH_TABLE_DATA, 0 },  { VCN_UNKNOWN_6D8, 0 },
+        { VCN_UNKNOWN_4A3, 0 },        { VCN_SEARCH_LIMIT_INDEX, 0 }, { VCN_SEARCH_LIMIT_DATA, 0 },
         { VCN_UNKNOWN_552, 0 },
     };
     u32 size = (s->h << 16) | s->w, no_filter = e->deblock[1] != 0u;
@@ -228,7 +218,8 @@ static void picture(volatile struct encoder *e, const struct shape *s)
     wr(VCN_MV_COL_SOURCE, s->p ? 0u : 0x20u);
     wr(VCN_MV_CTRL, s->sao ? 0x4110cu : 0x4010cu);
     wr(VCN_RESIDUAL_SIZE, 0x80000000u | size);
-    wr(VCN_RESIDUAL_FORMAT, (s->ten ? 0x22u : 0u) | (s->amp ? 0x200u : 0u));    /* bits above 8: luma, chroma */
+    wr(VCN_RESIDUAL_FORMAT,
+       (s->ten ? 0x22u : 0u) | (s->amp ? 0x200u : 0u)); /* bits above 8: luma, chroma */
     wr(VCN_INTRA_MODE, 0x80u | (e->misc[2] ? 0x100u : 0u) | (e->misc[3] ? 1u : 0u));
     wr(VCN_RESIDUAL_SLICE, s->p ? 0x50010042u : 0x50010044u);
     wr(VCN_UNKNOWN_49C, s->slots << 16);
@@ -240,8 +231,9 @@ static void picture(volatile struct encoder *e, const struct shape *s)
     wr(VCN_UNKNOWN_6C6, 1);
     wr(VCN_WRITER_MODE, 0x380u);
     wr(VCN_DEBLOCK_BLOCKS, 0x4a00000u | ((s->rows - 1u) << 12) | ((s->cols - 1u) << 4));
-    wr(VCN_HEVC_DEBLOCK, (e->deblock[0] ? 0x100000u : 0u) | (no_filter ? 0x40000u : 0u) | ((e->deblock[3] & 15u) << 14) |
-               ((e->deblock[2] & 15u) << 10) | ((e->deblock[5] & 31u) << 5) | (e->deblock[4] & 31u));
+    wr(VCN_HEVC_DEBLOCK, (e->deblock[0] ? 0x100000u : 0u) | (no_filter ? 0x40000u : 0u) |
+                             ((e->deblock[3] & 15u) << 14) | ((e->deblock[2] & 15u) << 10) |
+                             ((e->deblock[5] & 31u) << 5) | (e->deblock[4] & 31u));
     wr(VCN_DEBLOCK_SLICE, 0);
     wr(VCN_DEBLOCK_MODE, (no_filter ? 0x10u : 0u) | (s->sao ? 0u : 0x20u));
     set_filter_size(s->w >> 3, s->h >> 2);
@@ -252,7 +244,7 @@ static void picture(volatile struct encoder *e, const struct shape *s)
         motion_search(s);
 
     wr(VCN_BUFFER_CTRL, s->v22 ? 0xc0100u : 0x40100u);
-    buffer(VCN_BUFFER_CREDITS(0), 0x00f215c8u);             /* ? */
+    buffer(VCN_BUFFER_CREDITS(0), 0x00f215c8u); /* ? */
     buffer(VCN_BUFFER_CREDITS(1), 0x0ea30c41u);
     buffer(VCN_BUFFER_CREDITS(2), 0x13182dacu);
     wr(VCN_UNKNOWN_339, s->v22 ? 0x18460u : 0x10440u);
@@ -285,13 +277,16 @@ static void picture(volatile struct encoder *e, const struct shape *s)
 }
 
 static u32 starts_slice(const struct shape *s, u32 n) { return n % s->per_slice == 0u; }
-static u32 ends_slice(const struct shape *s, u32 n) { return n + 1u == s->blocks || starts_slice(s, n + 1u); }
+static u32 ends_slice(const struct shape *s, u32 n)
+{
+    return n + 1u == s->blocks || starts_slice(s, n + 1u);
+}
 
 /* Blocks of the same slice around block n, which can be predicted from:
  * 1 above, 2 above right, 4 above left, 8 left. */
 static u32 around(const struct shape *s, u32 n)
 {
-    u32 x = n % s->cols, before = n % s->per_slice, a = 0;     /* blocks of this slice before n */
+    u32 x = n % s->cols, before = n % s->per_slice, a = 0; /* blocks of this slice before n */
 
     if (before >= s->cols)
         a = 1u;
@@ -307,7 +302,10 @@ static u32 at(const struct shape *s, u32 n) { return ((n / s->cols) << 8) | (n %
 /* The stages keep what they know of one row of blocks in rings. */
 static u32 ring(const struct shape *s, u32 n) { return n % (s->cols + 2u); }
 static u32 above(const struct shape *s, u32 n) { return n < s->cols ? 0u : ring(s, n - s->cols); }
-static u32 above_right(const struct shape *s, u32 n) { return n < s->cols ? 0u : ring(s, n - s->cols + 1u); }
+static u32 above_right(const struct shape *s, u32 n)
+{
+    return n < s->cols ? 0u : ring(s, n - s->cols + 1u);
+}
 
 static u32 intra_bits(const struct shape *s, u32 n)
 {
@@ -343,13 +341,14 @@ static u32 at_most(u32 n, u32 most) { return n < most ? n : most; }
  * right.  What the block before has loaded is still there. */
 static void load_colours(const struct shape *s, u32 n)
 {
-    u32 x = n % s->cols, y = n / s->cols, end = x + 1u == s->cols, bottom = y + 1u == s->rows, slot = (n & 1u) << 21;
+    u32 x = n % s->cols, y = n / s->cols, end = x + 1u == s->cols, bottom = y + 1u == s->rows,
+        slot = (n & 1u) << 21;
     u32 wide = at_most((s->seen_w - 64u * x + 7u) & ~7u, 64u), high = at_most(s->h - 64u * y, 64u);
     u32 real = at_most(s->seen_h - 64u * y, high), missing = high - real, size;
 
     if (n > s->blocks)
         return;
-    if (n == s->blocks) {               /* the last ones out of the unit */
+    if (n == s->blocks) { /* the last ones out of the unit */
         copy_block(0x100000u, 0, 0, 0x8000u);
         return;
     }
@@ -361,11 +360,14 @@ static void load_colours(const struct shape *s, u32 n)
     if (high < 64u)
         slot |= 0x40000u;
     wr(VCN_DMA_SLOT, slot);
-    wr(MDM_DMA_CMD, (s->ten ? 0x44000000u : 0x64000000u) | (y ? 64u * y - 2u : 0u) << 11 | (x ? 8u * x + 1u : 0u));
+    wr(MDM_DMA_CMD, (s->ten ? 0x44000000u : 0x64000000u) | (y ? 64u * y - 2u : 0u) << 11 |
+                        (x ? 8u * x + 1u : 0u));
     wr(MDM_DMA_CMD, 0x1000000u | (size << 8) | (real + (y ? 2u : 0u) + (bottom ? 0u : 2u)));
-    wr(VCN_EFC_BLOCK_SIZE, (missing << 18) | ((64u - wide) >> 3 << 14) | (real << 7) | wide | ((n & 1u) << 2) | (x == 0u));
+    wr(VCN_EFC_BLOCK_SIZE, (missing << 18) | ((64u - wide) >> 3 << 14) | (real << 7) | wide |
+                               ((n & 1u) << 2) | (x == 0u));
     wr(VCN_UNKNOWN_39A, 0);
-    wr(MDM_DMA_CMD, ((y ? 0u : 2u) + (bottom ? missing + 2u : 0u)) << 24 | (y ? 0u : 0xc00000u) | (bottom ? 0x400000u : 0u) | 0x8802au);
+    wr(MDM_DMA_CMD, ((y ? 0u : 2u) + (bottom ? missing + 2u : 0u)) << 24 | (y ? 0u : 0xc00000u) |
+                        (bottom ? 0x400000u : 0u) | 0x8802au);
     if (n + 1u == s->blocks) {
         wr(VCN_EFC_BLOCK_SIZE, 0);
         wr(VCN_UNKNOWN_39A, 0);
@@ -376,7 +378,8 @@ static void load_colours(const struct shape *s, u32 n)
  * repeats the last pixels. */
 static void load_source(const struct shape *s, u32 n)
 {
-    u32 x = n % s->cols, y = n / s->cols, wide, high, real, how = y ? 0x88000u : 0x888000u, slot = x ? 0u : 0x100u;
+    u32 x = n % s->cols, y = n / s->cols, wide, high, real, how = y ? 0x88000u : 0x888000u,
+        slot = x ? 0u : 0x100u;
 
     if (s->rgb) {
         load_colours(s, n);
@@ -393,12 +396,15 @@ static void load_source(const struct shape *s, u32 n)
         slot |= 0x40000u;
     if (real < high)
         how |= ((high - real) << 24) | 0x400000u;
-    copy_block(slot, (s->ten ? 0x44000000u : 0x64000000u) | (y << 17) | (x << 3), 0x1000000u | ((n % s->slots) << 28) | (((wide >> 3) - 1u) << 8) | real, how);
+    copy_block(slot, (s->ten ? 0x44000000u : 0x64000000u) | (y << 17) | (x << 3),
+               0x1000000u | ((n % s->slots) << 28) | (((wide >> 3) - 1u) << 8) | real, how);
 }
 
 /* The older picture.  Each row of blocks sees 48 lines more above and below.
  * They are loaded in pieces 64 wide that lie 32 to the right of the blocks. */
-struct window { u32 row, x, slot; };
+struct window {
+    u32 row, x, slot;
+};
 
 static void load_piece(const struct shape *s, struct window *v, u32 width)
 {
@@ -407,7 +413,8 @@ static void load_piece(const struct shape *s, struct window *v, u32 width)
     bottom = bottom > s->h ? bottom - s->h : 0u;
     copy_block(v->slot, 0x4c000000u | (y << 11) | (v->x >> 3),
                (v->slot << 27) | 0x1000000u | (((width >> 3) - 1u) << 8) | (160u - top - bottom),
-               ((top + bottom) << 24) | (v->row ? 0u : 0xc00000u) | (bottom ? 0x400000u : 0u) | (s->v22 ? 0x293030u : 0x292030u));
+               ((top + bottom) << 24) | (v->row ? 0u : 0xc00000u) | (bottom ? 0x400000u : 0u) |
+                   (s->v22 ? 0x293030u : 0x292030u));
     v->slot = (v->slot + (width >> 5)) % 12u;
     v->x += width;
 }
@@ -442,7 +449,7 @@ static int read_activity(const struct shape *s, u32 n)
     extra = (int)rd(VCN_ACTIVITY_QP) >> 22;
     for (i = VCN_UNKNOWN_199; i <= VCN_UNKNOWN_19B; i++)
         (void)rd(i);
-    extra_qp[n & 3u] = starts_slice(s, n) ? 0 : extra;   /* the header already has the first QP */
+    extra_qp[n & 3u] = starts_slice(s, n) ? 0 : extra; /* the header already has the first QP */
     return ok;
 }
 
@@ -455,19 +462,26 @@ static u32 qp_of(const struct shape *s, u32 n)
     qp += extra_qp[n & 3u];
     return qp < 1 ? 1u : qp > 51 ? 51u : (u32)qp;
 }
-static u32 slice_qp(const struct shape *s, u32 n) { return block_qp(s->qp, n - n % s->per_slice, 1); }
+static u32 slice_qp(const struct shape *s, u32 n)
+{
+    return block_qp(s->qp, n - n % s->per_slice, 1);
+}
 
 /* Stage 1 for P pictures: motion search. */
 static void prepare_search(const struct shape *s, u32 n)
 {
     u32 next = n + 1u < s->blocks ? n + 1u : 0u, qp = qp_of(s, n);
 
-    wr(VCN_SEARCH_NEIGHBORS, (above(s, n) << 8) | above_right(s, n) | (s->h - 64u * (n / s->cols) < 64u ? 0x10000u : 0u));
+    wr(VCN_SEARCH_NEIGHBORS,
+       (above(s, n) << 8) | above_right(s, n) | (s->h - 64u * (n / s->cols) < 64u ? 0x10000u : 0u));
     wr(VCN_SEARCH_SKIP, ((n % 6u) * 0x20800000u) | skip_limit(qp));
-    wr(VCN_SEARCH_RANGE, ((next % s->cols) << 24) | 0x80000u | search_range(s, n) | (starts_slice(s, n) ? 0x200000u : 0u) |
-               (next >= s->cols ? 0x800000u : 0u) | (ends_slice(s, n) ? 0x400000u : 0u));
+    wr(VCN_SEARCH_RANGE, ((next % s->cols) << 24) | 0x80000u | search_range(s, n) |
+                             (starts_slice(s, n) ? 0x200000u : 0u) |
+                             (next >= s->cols ? 0x800000u : 0u) |
+                             (ends_slice(s, n) ? 0x400000u : 0u));
     /* Half the weight: at full weight more edges go wrong. */
-    wr(VCN_SEARCH_BLOCK, (intra_bits(s, n) ? 0x40000000u : 0u) | ((n & 1u) << 25) | (qp << 18) | ((weight_of(qp, s->p) >> 1) & ~15u) | around(s, n));
+    wr(VCN_SEARCH_BLOCK, (intra_bits(s, n) ? 0x40000000u : 0u) | ((n & 1u) << 25) | (qp << 18) |
+                             ((weight_of(qp, s->p) >> 1) & ~15u) | around(s, n));
 }
 
 /* The engine has a fault: in blocks that take their motion from a neighbour ("merge")
@@ -526,7 +540,8 @@ static void prepare_modes(const struct shape *s, u32 n)
 
     wr(VCN_MODES_WEIGHT_4B8, weight);
     wr(VCN_MODES_WEIGHT_4B7, weight);
-    wr(VCN_MODES_NEIGHBORS, (slice_qp(s, n) << 24) | (ring(s, n) << 16) | (above(s, n) << 8) | above_right(s, n));
+    wr(VCN_MODES_NEIGHBORS,
+       (slice_qp(s, n) << 24) | (ring(s, n) << 16) | (above(s, n) << 8) | above_right(s, n));
     wr(VCN_MODES_WEIGHT_49D, (weight << 12) | 1u | (16u * weights[s->p][qp]));
     wr(VCN_MODES_BLOCK, (qp << 18) | intra_bits(s, n) | ((n % 3u) << 4) | around(s, n));
 }
@@ -536,18 +551,22 @@ static void prepare_prediction(const struct shape *s, u32 n)
     static const u32 turn[6] = { 0, 3, 4, 1, 2, 5 };
     u32 a = around(s, n);
 
-    wr(VCN_PREDICTION_BLOCK, ((n % 3u) << 24) | (weight_of(qp_of(s, n), s->p) << 6) | ((a & 8u) << 3) | ((a & 4u) << 3) | ((a & 2u) << 3) | ((a & 1u) << 3) | turn[n % 6u] | s->steps);
+    wr(VCN_PREDICTION_BLOCK, ((n % 3u) << 24) | (weight_of(qp_of(s, n), s->p) << 6) |
+                                 ((a & 8u) << 3) | ((a & 4u) << 3) | ((a & 2u) << 3) |
+                                 ((a & 1u) << 3) | turn[n % 6u] | s->steps);
 }
 
 static void start_prediction(const struct shape *s, u32 n)
 {
-    wr(VCN_PREDICTION_START, (starts_slice(s, n) ? 0x80000000u : 0u) | ((n & 1u) << 28) | ((n % s->slots) << 25) | ((n % 6u) << 18) | at(s, n));
+    wr(VCN_PREDICTION_START, (starts_slice(s, n) ? 0x80000000u : 0u) | ((n & 1u) << 28) |
+                                 ((n % s->slots) << 25) | ((n % 6u) << 18) | at(s, n));
 }
 
 static void start_modes(const struct shape *s, u32 n)
 {
-    wr(VCN_MODES_START, ((n % s->slots) << 27) | ((n & 1u) * 0x120000u) | (starts_slice(s, n) ? 0x10000u : 0u) |
-               (ends_slice(s, n) ? 0x40000000u : 0u) | at(s, n));
+    wr(VCN_MODES_START, ((n % s->slots) << 27) | ((n & 1u) * 0x120000u) |
+                            (starts_slice(s, n) ? 0x10000u : 0u) |
+                            (ends_slice(s, n) ? 0x40000000u : 0u) | at(s, n));
 }
 
 /* Stage 3: write the bits, filter. */
@@ -555,7 +574,8 @@ static void prepare_output(const struct shape *s, u32 n)
 {
     u32 qp = qp_of(s, n);
 
-    wr(VCN_OUTPUT_BLOCK, ((s->ten ? weight_10bit(slice_qp(s, n)) : weight_of(qp, s->p)) << 11) | ((n & 1u) << 12) | (above(s, n) << 4) | around(s, n));
+    wr(VCN_OUTPUT_BLOCK, ((s->ten ? weight_10bit(slice_qp(s, n)) : weight_of(qp, s->p)) << 11) |
+                             ((n & 1u) << 12) | (above(s, n) << 4) | around(s, n));
     wr(VCN_BITS_SLICE_QP, slice_qp(s, n) << 24);
     wr(VCN_BITS_BLOCK, ((n % 3u) << 18) | (qp << 12) | around(s, n));
 }
@@ -576,12 +596,14 @@ static void start_filter(const struct shape *s, u32 n)
 {
     u32 last = ends_slice(s, n);
 
-    wr(VCN_FILTER_START, output_word(s, n) | (n % s->cols ? 0u : 0x1000000u) | (n < s->cols ? 0x2000000u : 0u) | (last ? 0x4000000u : 0u));
+    wr(VCN_FILTER_START, output_word(s, n) | (n % s->cols ? 0u : 0x1000000u) |
+                             (n < s->cols ? 0x2000000u : 0u) | (last ? 0x4000000u : 0u));
 }
 
 static void start_output(const struct shape *s, u32 n)
 {
-    wr(VCN_OUTPUT_START, output_word(s, n) | ((n % s->slots) << 27) | (ends_slice(s, n) ? 0x40000u : 0u));
+    wr(VCN_OUTPUT_START,
+       output_word(s, n) | ((n % s->slots) << 27) | (ends_slice(s, n) ? 0x40000u : 0u));
 }
 
 static void start_bits(const struct shape *s, u32 n)
@@ -591,8 +613,15 @@ static void start_bits(const struct shape *s, u32 n)
 
 static void header_gap(volatile struct encoder *e, u32 what, u32 first, int qp_delta)
 {
-    enum { FIRST_SLICE = 0x10001, SEGMENT = 0x10002, QP_DELTA = 0x10003, SAO = 0x10004, ACROSS = 0x10005, ADDRESS = 0x10006,
-           DEPENDENT = 0x10007 };
+    enum {
+        FIRST_SLICE = 0x10001,
+        SEGMENT = 0x10002,
+        QP_DELTA = 0x10003,
+        SAO = 0x10004,
+        ACROSS = 0x10005,
+        ADDRESS = 0x10006,
+        DEPENDENT = 0x10007
+    };
     u32 blocks = (e->init[1] >> 6) * ((e->init[2] + 63u) >> 6), bits = 0;
 
     if (what == FIRST_SLICE)
@@ -606,16 +635,16 @@ static void header_gap(volatile struct encoder *e, u32 what, u32 first, int qp_d
     }
     if (what == QP_DELTA)
         push_ue(qp_delta > 0 ? 2u * (u32)qp_delta - 1u : 2u * (u32)-qp_delta);
-    if (what == SAO)                    /* luma, chroma */
+    if (what == SAO) /* luma, chroma */
         push(e->deblock[6] ? 0u : 3u, 2);
     if (what == ACROSS && !(e->deblock[1] && e->deblock[6]))
         push(e->deblock[0] ? 1u : 0u, 1);
 }
 
-#define BUSY_COLOURS    (BUSY_RD_CUR | BUSY_EFC)
-#define BUSY_SEARCH     (BUSY_IME | BUSY_FETCH | BUSY_EFC)
-#define BUSY_MODES      (BUSY_SIT | BUSY_WRITER | BUSY_COLOURS)
-#define BUSY_ALL        (BUSY_SEARCH | BUSY_MODES)
+#define BUSY_COLOURS (BUSY_RD_CUR | BUSY_EFC)
+#define BUSY_SEARCH  (BUSY_IME | BUSY_FETCH | BUSY_EFC)
+#define BUSY_MODES   (BUSY_SIT | BUSY_WRITER | BUSY_COLOURS)
+#define BUSY_ALL     (BUSY_SEARCH | BUSY_MODES)
 
 static void start_slice(const struct shape *s, u32 n)
 {
@@ -670,7 +699,7 @@ static int encode_blocks(volatile struct encoder *e, const struct shape *s)
         prepare_search(s, 1);
     }
     for (n = 0; ok && n <= last; n++) {
-        if (s->p && n == last) {        /* nothing more to search: everything in one go */
+        if (s->p && n == last) { /* nothing more to search: everything in one go */
             if (starts_slice(s, n - 1u))
                 ok &= slice_header(e, s, n - 1u);
             ok &= wait_idle(MDM_ENC_PIPE_BUSY, BUSY_ALL);
@@ -735,8 +764,9 @@ static int encode_blocks(volatile struct encoder *e, const struct shape *s)
 }
 
 /* Units that the encoder needs, and those for the motion search. */
-#define CLOCKS (SUVD_SIT | SUVD_SCM | SUVD_SDB | SUVD_SIT_HEVC | SUVD_SCM_HEVC | \
-                SUVD_SDB_HEVC | SUVD_ENT | SUVD_SIT_HEVC_ENC | SUVD_SITE | SUVD_EFC)
+#define CLOCKS                                                                                     \
+    (SUVD_SIT | SUVD_SCM | SUVD_SDB | SUVD_SIT_HEVC | SUVD_SCM_HEVC | SUVD_SDB_HEVC | SUVD_ENT |   \
+     SUVD_SIT_HEVC_ENC | SUVD_SITE | SUVD_EFC)
 #define CLOCKS_SEARCH (SUVD_SMP | SUVD_IME | SUVD_IME_HEVC)
 
 int hevc_encode(volatile struct encoder *e, u32 qp, struct encoder_result *r)
@@ -764,10 +794,10 @@ int hevc_encode(volatile struct encoder *e, u32 qp, struct encoder_result *r)
     s.v22 = (u32)encoder_is_22();
     s.per_slice = e->slices[0] == 0u && e->slices[1] ? e->slices[1] : s.blocks;
     s.rgb = (u32)input_is_rgb(e);
-    s.activity = e->quality[0] && e->misc[7];           /* the stream must allow a QP for each block */
+    s.activity = e->quality[0] && e->misc[7]; /* the stream must allow a QP for each block */
     /* The PS5 stops at pictures two blocks wide. */
-    if (s.w < 192u || s.h < 128u || s.w > 4096u || s.h > 4096u || (s.w & 63u) || (s.h & 15u) || e->misc[0] || e->misc[4] ||
-        e->init[3] > 62u || e->init[4] > 14u ||
+    if (s.w < 192u || s.h < 128u || s.w > 4096u || s.h > 4096u || (s.w & 63u) || (s.h & 15u) ||
+        e->misc[0] || e->misc[4] || e->init[3] > 62u || e->init[4] > 14u ||
         !encoder_accepts(e, limit))
         return 0;
     s.refresh = e->refresh[0] <= 2u && e->refresh[2] ? e->refresh[0] : 0u;
@@ -775,11 +805,14 @@ int hevc_encode(volatile struct encoder *e, u32 qp, struct encoder_result *r)
     s.to = s.from + (e->refresh[2] & 0xffffu);
     plan_merge(e, &s);
     start_qp_map(e);
-    encoder_begin(CODEC_HEVC | CODEC_ENCODE, s.p ? ~(CLOCKS | CLOCKS_SEARCH) : ~CLOCKS, s.ten ? 0x50000000u : 0u);
+    encoder_begin(CODEC_HEVC | CODEC_ENCODE, s.p ? ~(CLOCKS | CLOCKS_SEARCH) : ~CLOCKS,
+                  s.ten ? 0x50000000u : 0u);
     encoder_surfaces(e, s.p, limit);
     picture(e, &s);
     ok = wait_idle(MDM_ENC_PIPE_BUSY, BUSY_ANY) & wait_idle(VCN_MEM_BUSY, 2u);
-    wr(VCN_ACTIVITY_CTRL, (s.rgb ? 0x201c4200u : 0x1c4200u) | (s.activity ? ACTIVITY_ON | 0x15u : 0u) | (((s.h >> 4) - 1u) & 3u) << 15);
+    wr(VCN_ACTIVITY_CTRL, (s.rgb ? 0x201c4200u : 0x1c4200u) |
+                              (s.activity ? ACTIVITY_ON | 0x15u : 0u) |
+                              (((s.h >> 4) - 1u) & 3u) << 15);
     if (s.rgb)
         ok &= wait_idle(VCN_EFC_BUSY, ~0u);
     load_source(&s, 0);

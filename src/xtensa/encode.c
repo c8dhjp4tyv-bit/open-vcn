@@ -4,16 +4,41 @@
  * VCN 2. */
 #include "encode.h"
 
-#define MAGIC   0x4f56454eu
+#define MAGIC 0x4f56454eu
 
 enum {
-    OP_INITIALIZE = 0x01000001, OP_CLOSE = 0x01000002, OP_ENCODE = 0x01000003, OP_INIT_RATE = 0x01000004,
-    OP_PRESET_FIRST = 0x01000006, OP_PRESET_LAST = 0x01000009, OP_WRITE_MEMORY = 0x33000001,
-    P_SESSION = 1, P_TASK = 2, P_INIT = 3, P_LAYERS = 4, P_LAYER = 5, P_RATE_SESSION = 6, P_RATE_LAYER = 7, P_RATE_PICTURE = 8,
-    P_QUALITY = 9, P_HEADER = 0xb, P_INPUT = 0xc, P_OUTPUT = 0xd, P_PICTURE = 0xf, P_REFRESH = 0x10, P_QP_MAP = 0x14, P_CONTEXT = 0x11, P_STREAM = 0x12, P_FEEDBACK = 0x15,
+    OP_INITIALIZE = 0x01000001,
+    OP_CLOSE = 0x01000002,
+    OP_ENCODE = 0x01000003,
+    OP_INIT_RATE = 0x01000004,
+    OP_PRESET_FIRST = 0x01000006,
+    OP_PRESET_LAST = 0x01000009,
+    OP_WRITE_MEMORY = 0x33000001,
+    P_SESSION = 1,
+    P_TASK = 2,
+    P_INIT = 3,
+    P_LAYERS = 4,
+    P_LAYER = 5,
+    P_RATE_SESSION = 6,
+    P_RATE_LAYER = 7,
+    P_RATE_PICTURE = 8,
+    P_QUALITY = 9,
+    P_HEADER = 0xb,
+    P_INPUT = 0xc,
+    P_OUTPUT = 0xd,
+    P_PICTURE = 0xf,
+    P_REFRESH = 0x10,
+    P_QP_MAP = 0x14,
+    P_CONTEXT = 0x11,
+    P_STREAM = 0x12,
+    P_FEEDBACK = 0x15,
     P_RATE_PICTURE_EX = 0x1d,
-    P_H264_SLICES = 0x200001, P_H264_MISC = 0x200002, P_H264_DEBLOCK = 0x200004,
-    P_HEVC_SLICES = 0x100001, P_HEVC_MISC = 0x100002, P_HEVC_DEBLOCK = 0x100003,
+    P_H264_SLICES = 0x200001,
+    P_H264_MISC = 0x200002,
+    P_H264_DEBLOCK = 0x200004,
+    P_HEVC_SLICES = 0x100001,
+    P_HEVC_MISC = 0x100002,
+    P_HEVC_DEBLOCK = 0x100003,
 };
 
 static volatile struct encoder enc;
@@ -49,7 +74,7 @@ static void reset_rate(void)
 {
     u32 i;
 
-    for (i = 0; i < LAYERS; i++)        /* what was learnt about the video stays */
+    for (i = 0; i < LAYERS; i++) /* what was learnt about the video stays */
         enc.surplus[i] = 0;
 }
 
@@ -63,8 +88,10 @@ static int qp_step(u32 a, u32 b)
     while (a >= 0x4000000u || b >= 0x4000000u) {
         a >>= 1;
         b >>= 1;
-        if (a == 0u) a = 1;
-        if (b == 0u) b = 1;
+        if (a == 0u)
+            a = 1;
+        if (b == 0u)
+            b = 1;
     }
     while (a >= 2u * b) {
         b <<= 1;
@@ -99,7 +126,8 @@ static u32 bits_per_picture(u32 n)
 
 static u32 choose_qp(u32 intra)
 {
-    u32 n = enc.layer, k = intra ? 0u : 1u, target = bits_per_picture(n), limit = enc.rate_layer[n][6];
+    u32 n = enc.layer, k = intra ? 0u : 1u, target = bits_per_picture(n),
+        limit = enc.rate_layer[n][6];
     int qp = (int)enc.rate_picture[n][k], low = (int)enc.rate_picture[n][3u + 2u * k];
     int high = (int)enc.rate_picture[n][4u + 2u * k], surplus = (int)enc.surplus[n], goal;
 
@@ -115,7 +143,7 @@ static u32 choose_qp(u32 intra)
             goal = (int)(target << 1);
         if (limit > target && limit < (target << 1) && goal > (int)limit)
             goal = (int)limit;
-        if (intra)      /* a key picture may cost more */
+        if (intra) /* a key picture may cost more */
             goal *= 6;
         if (enc.last_bits[n][k]) {
             int step = qp_step(enc.last_bits[n][k], (u32)goal);
@@ -124,26 +152,29 @@ static u32 choose_qp(u32 intra)
              * from swinging back and forth. */
             if (step > -12 && step < 12)
                 step /= 3;
-            if (step > 5)               /* no sudden drop; the surplus remembers it */
+            if (step > 5) /* no sudden drop; the surplus remembers it */
                 step = 5;
-            if (step < -3)              /* almost empty pictures say little about the next QP */
+            if (step < -3) /* almost empty pictures say little about the next QP */
                 step = -3;
             qp = (int)enc.last_qp[n][k] + step;
             /* A key picture that is worse than those before is seen as a pulse.
              * It may cost more when the others are cheap. */
             if (intra && enc.last_bits[n][1] && (int)enc.last_qp[n][1] < qp) {
-                int least = (int)enc.last_qp[n][0] + qp_step(enc.last_bits[n][0], (u32)goal * 5u / 3u);
+                int least =
+                    (int)enc.last_qp[n][0] + qp_step(enc.last_bits[n][0], (u32)goal * 5u / 3u);
 
-                qp = (int)enc.last_qp[n][1] > least ? (int)enc.last_qp[n][1] : least < qp ? least : qp;
+                qp = (int)enc.last_qp[n][1] > least ? (int)enc.last_qp[n][1]
+                     : least < qp                   ? least
+                                                    : qp;
             }
         } else if (enc.last_bits[n][1u - k]) {
             qp = (int)enc.last_qp[n][1u - k] + (intra ? 0 : 2);
-        } else {                        /* first picture: guess from bits per block */
+        } else { /* first picture: guess from bits per block */
             u32 blocks = (enc.init[1] >> 4) * (enc.init[2] >> 4);
 
             qp = 30 - qp_step((u32)goal, blocks * 80u);
         }
-        if (low < 4)                    /* below that only the file grows */
+        if (low < 4) /* below that only the file grows */
             low = 4;
     }
     if (low < 0)
@@ -177,9 +208,11 @@ static void count_bits(u32 intra, u32 qp, u32 bits)
 /* NV12, P010 or RGB in.  10 bit out only in HEVC and from an input with 10 bit. */
 static int format_supported(void)
 {
-    u32 packing = enc.input[6], rgb = packing >= PACKING_RGB, deep = packing == PACKING_P010 || packing == 5u || packing == 8u;
+    u32 packing = enc.input[6], rgb = packing >= PACKING_RGB,
+        deep = packing == PACKING_P010 || packing == 5u || packing == 8u;
 
-    if (packing > 8u || !((0x1b3u >> packing) & 1u) || enc.input[5] != deep || enc.input[1] != rgb || enc.input[3] != rgb)
+    if (packing > 8u || !((0x1b3u >> packing) & 1u) || enc.input[5] != deep ||
+        enc.input[1] != rgb || enc.input[3] != rgb)
         return 0;
     return enc.output[3] == 0u || (enc.output[3] == 1u && deep && enc.init[0] == STANDARD_HEVC);
 }
@@ -239,7 +272,7 @@ void encode_ib(u32 vmid, u32 lo, u32 hi, u32 dwords)
         if (id == OP_WRITE_MEMORY && words >= 3u)
             write_memory(MEM32(p + 8u), MEM32(p + 12u), MEM32(p + 16u));
         if (id != P_SESSION && !open)
-            continue;                   /* Vulkan starts with a packet of its own */
+            continue; /* Vulkan starts with a packet of its own */
         switch (id) {
         case P_SESSION:
             if (open)
@@ -249,7 +282,7 @@ void encode_ib(u32 vmid, u32 lo, u32 hi, u32 dwords)
             load_session();
             if (enc.magic != MAGIC)
                 clear_session();
-            enc.layer &= LAYERS - 1u;   /* applications can write to this memory */
+            enc.layer &= LAYERS - 1u; /* applications can write to this memory */
             open = 1;
             break;
         case P_TASK:
@@ -260,50 +293,44 @@ void encode_ib(u32 vmid, u32 lo, u32 hi, u32 dwords)
             clear_session();
             enc.magic = MAGIC;
             break;
-        case OP_CLOSE:
-            clear_session();
-            break;
-        case OP_INIT_RATE:
-            reset_rate();
-            break;
-        case OP_ENCODE:
-            encode_picture(vmid, task, feedbacks);
-            break;
-        case P_INIT:            TAKE(init); break;
-        case P_RATE_SESSION:    TAKE(rate_session); break;
-        case P_LAYERS:          enc.layers = MEM32(p + 12u); break;
-        case P_LAYER:           /* drivers also name layers without a rate of their own */
+        case OP_CLOSE: clear_session(); break;
+        case OP_INIT_RATE: reset_rate(); break;
+        case OP_ENCODE: encode_picture(vmid, task, feedbacks); break;
+        case P_INIT: TAKE(init); break;
+        case P_RATE_SESSION: TAKE(rate_session); break;
+        case P_LAYERS: enc.layers = MEM32(p + 12u); break;
+        case P_LAYER: /* drivers also name layers without a rate of their own */
             enc.layer = MEM32(p + 8u);
             if (enc.layers && enc.layer >= enc.layers)
                 enc.layer = enc.layers - 1u;
             if (enc.layer >= LAYERS)
                 enc.layer = LAYERS - 1u;
             break;
-        case P_RATE_LAYER:      TAKE(rate_layer[enc.layer]); break;
+        case P_RATE_LAYER: TAKE(rate_layer[enc.layer]); break;
         case P_RATE_PICTURE_EX: TAKE(rate_picture[enc.layer]); break;
-        case P_INPUT:           TAKE(input); break;
-        case P_OUTPUT:          TAKE(output); break;
-        case P_RATE_PICTURE:    /* older form: one value for all types */
+        case P_INPUT: TAKE(input); break;
+        case P_OUTPUT: TAKE(output); break;
+        case P_RATE_PICTURE: /* older form: one value for all types */
             for (i = 0; i < 3u; i++) {
                 enc.rate_picture[enc.layer][i] = MEM32(p + 8u);
                 enc.rate_picture[enc.layer][3u + 2u * i] = MEM32(p + 12u);
                 enc.rate_picture[enc.layer][4u + 2u * i] = MEM32(p + 16u);
             }
             break;
-        case P_QUALITY:         TAKE(quality); break;
-        case P_HEADER:          TAKE(header); break;
-        case P_PICTURE:         TAKE(picture); break;
-        case P_REFRESH:         TAKE(refresh); break;
-        case P_QP_MAP:          TAKE(qp_map); break;
-        case P_CONTEXT:         TAKE(context); break;
-        case P_STREAM:          TAKE(stream); break;
-        case P_FEEDBACK:        TAKE(feedback); break;
+        case P_QUALITY: TAKE(quality); break;
+        case P_HEADER: TAKE(header); break;
+        case P_PICTURE: TAKE(picture); break;
+        case P_REFRESH: TAKE(refresh); break;
+        case P_QP_MAP: TAKE(qp_map); break;
+        case P_CONTEXT: TAKE(context); break;
+        case P_STREAM: TAKE(stream); break;
+        case P_FEEDBACK: TAKE(feedback); break;
         case P_HEVC_SLICES:
-        case P_H264_SLICES:     TAKE(slices); break;
+        case P_H264_SLICES: TAKE(slices); break;
         case P_HEVC_MISC:
-        case P_H264_MISC:       TAKE(misc); break;
+        case P_H264_MISC: TAKE(misc); break;
         case P_HEVC_DEBLOCK:
-        case P_H264_DEBLOCK:    TAKE(deblock); break;
+        case P_H264_DEBLOCK: TAKE(deblock); break;
         default:
             if (id >= OP_PRESET_FIRST && id <= OP_PRESET_LAST)
                 enc.preset = id - OP_PRESET_FIRST;

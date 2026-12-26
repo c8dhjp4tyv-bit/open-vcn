@@ -8,9 +8,9 @@
  */
 #include "vcn.h"
 
-#define R_CMD   0x5d6u
-#define R_ADDR  0x5d7u
-#define R_DATA  0x5d8u
+#define R_CMD  0x5d6u
+#define R_ADDR 0x5d7u
+#define R_DATA 0x5d8u
 
 void fw_main(void)
 {

@@ -14,12 +14,9 @@ void clocks_ready(void)
 void soft_reset(u32 units)
 {
     static const u32 answers[][2] = {
-        { SOFT_RESET_LBSI, SOFT_RESET_LBSI_DONE },
-        { SOFT_RESET_MPC, SOFT_RESET_MPC_DONE },
-        { SOFT_RESET_MPRD, SOFT_RESET_MPRD_DONE },
-        { SOFT_RESET_IDCT, SOFT_RESET_IDCT_DONE },
-        { SOFT_RESET_MIF, SOFT_RESET_MIF_DONE },
-        { SOFT_RESET_SUVD, SOFT_RESET_SUVD_DONE },
+        { SOFT_RESET_LBSI, SOFT_RESET_LBSI_DONE }, { SOFT_RESET_MPC, SOFT_RESET_MPC_DONE },
+        { SOFT_RESET_MPRD, SOFT_RESET_MPRD_DONE }, { SOFT_RESET_IDCT, SOFT_RESET_IDCT_DONE },
+        { SOFT_RESET_MIF, SOFT_RESET_MIF_DONE },   { SOFT_RESET_SUVD, SOFT_RESET_SUVD_DONE },
     };
     u32 n, done = 0;
 
@@ -28,7 +25,7 @@ void soft_reset(u32 units)
     wr(UVD_SOFT_RESET, units);
     for (n = 0; n < 1000u && (rd(UVD_SOFT_RESET) & done) != done; n++)
         ;
-    if (units & (SOFT_RESET_MIF | SOFT_RESET_MPC | SOFT_RESET_LBSI))                /* these use memory */
+    if (units & (SOFT_RESET_MIF | SOFT_RESET_MPC | SOFT_RESET_LBSI)) /* these use memory */
         (void)memory_idle();
     wr(UVD_SOFT_RESET, rd(UVD_SOFT_RESET) & ~(units | 0xffffu));
     for (n = 0; n < 64u; n++)
@@ -50,7 +47,9 @@ void reset_units(void)
 }
 
 /* The memory clients check addresses against the range of their surface. */
-struct client { u32 range, high; };
+struct client {
+    u32 range, high;
+};
 
 static void allow_range(const struct client *c, u32 count, u32 lo, u32 hi, u32 size)
 {
@@ -66,12 +65,17 @@ static void allow_range(const struct client *c, u32 count, u32 lo, u32 hi, u32 s
 
 void setup_ranges(void)
 {
-    static const struct client target[] = { { ixVCN_RANGE(6), ixVCN_RANGE_HIGH(12) }, { ixVCN_RANGE(13), ixVCN_RANGE_HIGH(1) } };
-    static const struct client dpb[] = { { ixVCN_RANGE(5), ixVCN_RANGE_HIGH(10) }, { ixVCN_RANGE(22), ixVCN_RANGE_HIGH(18) }, { ixVCN_RANGE(9), ixVCN_RANGE_HIGH(11) }, { ixVCN_RANGE(20), ixVCN_RANGE_HIGH(16) },
-                                         { ixVCN_RANGE(25), ixVCN_RANGE_HIGH(21) }, { ixVCN_RANGE(1), ixVCN_RANGE_HIGH(6) }, { ixVCN_RANGE(21), ixVCN_RANGE_HIGH(17) }, { ixVCN_RANGE(7), ixVCN_RANGE_HIGH(0) } };
+    static const struct client target[] = { { ixVCN_RANGE(6), ixVCN_RANGE_HIGH(12) },
+                                            { ixVCN_RANGE(13), ixVCN_RANGE_HIGH(1) } };
+    static const struct client dpb[] = {
+        { ixVCN_RANGE(5), ixVCN_RANGE_HIGH(10) },  { ixVCN_RANGE(22), ixVCN_RANGE_HIGH(18) },
+        { ixVCN_RANGE(9), ixVCN_RANGE_HIGH(11) },  { ixVCN_RANGE(20), ixVCN_RANGE_HIGH(16) },
+        { ixVCN_RANGE(25), ixVCN_RANGE_HIGH(21) }, { ixVCN_RANGE(1), ixVCN_RANGE_HIGH(6) },
+        { ixVCN_RANGE(21), ixVCN_RANGE_HIGH(17) }, { ixVCN_RANGE(7), ixVCN_RANGE_HIGH(0) }
+    };
     static const struct client motion[] = { { ixVCN_RANGE(14), ixVCN_RANGE_HIGH(2) } };
 
-    ctx_wr(ixVCN_UNKNOWN(0x11f), 0x100378u);          /* ? */
+    ctx_wr(ixVCN_UNKNOWN(0x11f), 0x100378u); /* ? */
     allow_range(target, 2, job.target.lo, job.target.hi, job.target_size);
     allow_range(dpb, 8, job.dpb.lo, job.dpb.hi, job.dpb_size);
     /* Which clients are checked.  Vulkan gives no buffer for motion data when
@@ -90,22 +94,24 @@ void setup_memory(u32 codec)
 {
     u32 i;
     static const u32 arbiter[] = { 0x020425eeu, 0x062291acu, 0x2303996au };
-    const u32 lmi = LMI_WRITE_CLEAN_TIMER(0x40u) | LMI_WRITE_CLEAN_TIMER_EN | LMI_REQ_MODE | LMI_MASK_MC_URGENT |
-                    LMI_DATA_COHERENCY_EN | LMI_VCPU_DATA_COHERENCY_EN | 0x1d0000u;
+    const u32 lmi = LMI_WRITE_CLEAN_TIMER(0x40u) | LMI_WRITE_CLEAN_TIMER_EN | LMI_REQ_MODE |
+                    LMI_MASK_MC_URGENT | LMI_DATA_COHERENCY_EN | LMI_VCPU_DATA_COHERENCY_EN |
+                    0x1d0000u;
 
-    wr(VCN_UNKNOWN_21E, 0x1000000u);             /* ? */
-    wr(VCN_UNKNOWN_2B4, 0xf0000000u);            /* ? */
+    wr(VCN_UNKNOWN_21E, 0x1000000u);  /* ? */
+    wr(VCN_UNKNOWN_2B4, 0xf0000000u); /* ? */
     for (i = 0; i < 3u; i++) {
         wr(VCN_BUFFER_INDEX, i);
-        wr(VCN_BUFFER_DATA, arbiter[i]);         /* ? */
+        wr(VCN_BUFFER_DATA, arbiter[i]); /* ? */
     }
     wr(UVD_LMI_CTRL, lmi);
     wr(VCN_UNKNOWN_589, 0);
-    wr(UVD_VCPU_CNTL, VCPU_PRB_TIMEOUT_VAL(255u) | VCPU_SUVD_EN | VCPU_CLK_EN);    /* as the driver left it */
+    wr(UVD_VCPU_CNTL,
+       VCPU_PRB_TIMEOUT_VAL(255u) | VCPU_SUVD_EN | VCPU_CLK_EN); /* as the driver left it */
     wr(UVD_MPC_SET_MUXA0, 0x1c6144u);
     wr(UVD_MPC_SET_ALU, 1);
     ctx_wr(ixVCN_UNKNOWN(0x70), 8u);
-    ctx_wr(ixVCN_UNKNOWN(0x79), 0x1000000u);          /* ? */
+    ctx_wr(ixVCN_UNKNOWN(0x79), 0x1000000u); /* ? */
     ctx_wr(ixVCN_UNKNOWN(0x70), 0);
     wr(VCN_UNKNOWN_21D, 0x20009u);
     wr(UVD_TOP_CTRL, codec);
@@ -127,15 +133,16 @@ void setup_bitstream(void)
 {
     set_base(VCN_BASE_BITSTREAM, job.bs.lo, job.bs.hi);
     wr(VCN_UNKNOWN_21A, 0x8000000u);
-    wr(VCN_READER_POSITION, 0);                      /* read position */
+    wr(VCN_READER_POSITION, 0); /* read position */
     wr(VCN_READER_SIZE, job.bs_size);
-    wr(VCN_READER_START_CODE, 0x400000ddu);            /* start codes */
+    wr(VCN_READER_START_CODE, 0x400000ddu); /* start codes */
 }
 
 /* Tiling of the target. */
 u32 layout(void)
 {
-    return (job.swizzle << 13) | (job.swizzle << 8) | ((0x05a0u >> ((job.swizzle & 3u) << 2)) & 15u);
+    return (job.swizzle << 13) | (job.swizzle << 8) |
+           ((0x05a0u >> ((job.swizzle & 3u) << 2)) & 15u);
 }
 
 /* A table behind an index and a data register. */
@@ -157,11 +164,7 @@ void start_reader(void)
 void clear_events(void)
 {
     static const u32 units[] = {
-        VCN_PARSER_EVENT,
-        VCN_RESIDUAL_EVENT,
-        VCN_INTER_EVENT,
-        VCN_DEBLOCK_EVENT,
-        VCN_MV_EVENT,
+        VCN_PARSER_EVENT, VCN_RESIDUAL_EVENT, VCN_INTER_EVENT, VCN_DEBLOCK_EVENT, VCN_MV_EVENT,
     };
     u32 i;
 
@@ -172,14 +175,14 @@ void clear_events(void)
 void end_picture(void)
 {
     clocks_ready();
-    (void)memory_idle();                /* a reset would drop pending writes */
+    (void)memory_idle(); /* a reset would drop pending writes */
     soft_reset(SOFT_RESET_LBSI);
     clear_events();
     /* Stop the reader too.  It would go on with an old address when VCN is
      * powered up the next time, and that memory may be gone by then. */
     reset_units();
     soft_reset(SOFT_RESET_MPRD | SOFT_RESET_IDCT | SOFT_RESET_MIF);
-    ctx_wr(ixVCN_RANGE_ENABLE, 0);                  /* range checks off */
+    ctx_wr(ixVCN_RANGE_ENABLE, 0); /* range checks off */
     wr(UVD_JOB_DONE, 1);
 }
 
@@ -201,7 +204,8 @@ int memory_idle(void)
 
     wr(UVD_CTX_INDEX, ixVCN_LMI_IDLE);
     for (n = 0; n < 200000u; n++) {
-        if ((rd(UVD_LMI_STATUS) & LMI_READ_CLEAN) && (rd(UVD_CTX_DATA) & LMI_ALL_IDLE) == LMI_ALL_IDLE)
+        if ((rd(UVD_LMI_STATUS) & LMI_READ_CLEAN) &&
+            (rd(UVD_CTX_DATA) & LMI_ALL_IDLE) == LMI_ALL_IDLE)
             return 1;
     }
     return 0;
@@ -214,8 +218,9 @@ int units_idle(void)
     u32 n;
 
     for (n = 0; n < 200000u; n++) {
-        if (((rd(VCN_PARSER_STATUS) & 0x13ffu) | (rd(VCN_RESIDUAL_STATUS) & 0x8001u) | (rd(VCN_MV_STATUS) & 2u) |
-             rd(VCN_DEBLOCK_STATUS) | (rd(VCN_INTER_STATUS) & 0xfu)) == 0u)
+        if (((rd(VCN_PARSER_STATUS) & 0x13ffu) | (rd(VCN_RESIDUAL_STATUS) & 0x8001u) |
+             (rd(VCN_MV_STATUS) & 2u) | rd(VCN_DEBLOCK_STATUS) | (rd(VCN_INTER_STATUS) & 0xfu)) ==
+            0u)
             return 1;
     }
     return 0;
@@ -224,8 +229,8 @@ int units_idle(void)
 void begin_common(u32 codec, u32 suvd_gate)
 {
     wr(UVD_CGC_GATE, CGC_GATE_UDEC | CGC_GATE_MPEG2 | CGC_GATE_IDCT | CGC_GATE_MPRD |
-                     CGC_GATE_UDEC_RE | CGC_GATE_UDEC_CM | CGC_GATE_UDEC_IT |
-                     CGC_GATE_UDEC_DB | CGC_GATE_UDEC_MP | CGC_GATE_WCB | CGC_GATE_MMSCH);
+                         CGC_GATE_UDEC_RE | CGC_GATE_UDEC_CM | CGC_GATE_UDEC_IT | CGC_GATE_UDEC_DB |
+                         CGC_GATE_UDEC_MP | CGC_GATE_WCB | CGC_GATE_MMSCH);
     wr(UVD_SUVD_CGC_GATE, suvd_gate);
     wr(UVD_LCM_CGC_CNTRL, LCM_CGC_ON_DELAY(10u) | LCM_CGC_OFF_DELAY(15u) | LCM_CGC_FORCE_ON);
     wr(VCN_UNKNOWN_350, 0xfu);
@@ -236,7 +241,7 @@ void begin_common(u32 codec, u32 suvd_gate)
     ctx_wr(ixVCN_UNKNOWN(0x80), 0);
     soft_reset(SOFT_RESET_LBSI);
     wr(UVD_CGC_CTRL, CGC_DYN_CLOCK_MODE);
-    wr(VCN_EVENT_ACK, EVENT_SLICE_DONE);             /* a damaged picture can leave its end event behind */
+    wr(VCN_EVENT_ACK, EVENT_SLICE_DONE); /* a damaged picture can leave its end event behind */
     setup_ranges();
     setup_memory(codec);
     setup_bitstream();
@@ -245,12 +250,8 @@ void begin_common(u32 codec, u32 suvd_gate)
 void setup_surfaces(void)
 {
     static const u32 dpb_users[] = {
-        VCN_BASE_REF_639,
-        VCN_BASE_REF_63D,
-        VCN_BASE_REF_63B,
-        VCN_BASE_REF_637,
-        VCN_BASE_REF_62B,
-        VCN_BASE_REF_60D,
+        VCN_BASE_REF_639, VCN_BASE_REF_63D, VCN_BASE_REF_63B,
+        VCN_BASE_REF_637, VCN_BASE_REF_62B, VCN_BASE_REF_60D,
     };
     static const u32 unused[] = {
         VCN_UNKNOWN_343,
@@ -305,7 +306,7 @@ void setup_surfaces(void)
     wr(VCN_SWIZZLE_978, 0x12u | ((0x08c0u >> ((job.swizzle & 3u) << 2)) & 15u));
     wr(VCN_RECON_LAYOUT, layout());
 
-    wr(VCN_UNKNOWN_973, 2);                      /* ? from here on */
+    wr(VCN_UNKNOWN_973, 2); /* ? from here on */
     wr(VCN_UNKNOWN_974, 2);
     wr(VCN_SOURCE_LAYOUT, 0x1080050u);
     table(VCN_SURFACE_UNKNOWN(2), 0x3fff3fffu);
@@ -360,11 +361,13 @@ void enable_picture_units(u32 mode, u32 residual_mode, u32 output_mode)
 int layout_supported(u32 flags)
 {
     /* bit 0 dynamic store, 7 low latency, 8 store was resized: no difference here */
-    if ((job.flags & ~0x181u) != flags || job.dpb_swizzle || job.luma_offset || job.dpb_mode != job.mode)
+    if ((job.flags & ~0x181u) != flags || job.dpb_swizzle || job.luma_offset ||
+        job.dpb_mode != job.mode)
         return 0;
-    if (job.target_size < 256u || job.dpb_size < 256u || job.dpb_pitch > 16384u || job.pitch > 16384u || job.uv_pitch > 16384u)
+    if (job.target_size < 256u || job.dpb_size < 256u || job.dpb_pitch > 16384u ||
+        job.pitch > 16384u || job.uv_pitch > 16384u)
         return 0;
     if (job.swizzle == 0u)
-        return job.mode <= 1u;          /* GFX10 or GFX9 addressing */
+        return job.mode <= 1u; /* GFX10 or GFX9 addressing */
     return job.swizzle < 28u && ((0x0f200e22u >> job.swizzle) & 1u) && job.mode == 0u;
 }

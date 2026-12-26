@@ -24,8 +24,9 @@ void buffers(const struct setting *s, u32 count)
 
 /* The usual weight of a bit for each QP: 2 to the power of (QP - 12) / 6, rounded. */
 const u32 qp_weights[52] = {
-    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 4, 4, 4,
-    5, 6, 6, 7, 8, 9, 10, 11, 13, 14, 16, 18, 20, 23, 25, 29, 32, 36, 40, 45, 51, 57, 64, 72, 81, 91,
+    1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  2,  2,
+    2,  2,  3,  3,  3,  4,  4,  4,  5,  6,  6,  7,  8,  9,  10, 11, 13, 14,
+    16, 18, 20, 23, 25, 29, 32, 36, 40, 45, 51, 57, 64, 72, 81, 91,
 };
 
 /* VCN 2.2 keeps more of the older picture.  The PS5 has a number of its own, but
@@ -39,15 +40,12 @@ int encoder_is_22(void)
 }
 
 /* The old decoder units, which the encoder does not need. */
-#define UNUSED (CGC_GATE_SYS | CGC_GATE_UDEC | CGC_GATE_MPEG2 | CGC_GATE_IDCT | \
-                CGC_GATE_MPRD | CGC_GATE_MPC | CGC_GATE_LBSI | CGC_GATE_UDEC_RE | \
-                CGC_GATE_UDEC_CM | CGC_GATE_UDEC_IT | CGC_GATE_UDEC_DB | CGC_GATE_UDEC_MP | \
-                CGC_GATE_WCB | CGC_GATE_SCPU)
+#define UNUSED                                                                                     \
+    (CGC_GATE_SYS | CGC_GATE_UDEC | CGC_GATE_MPEG2 | CGC_GATE_IDCT | CGC_GATE_MPRD |               \
+     CGC_GATE_MPC | CGC_GATE_LBSI | CGC_GATE_UDEC_RE | CGC_GATE_UDEC_CM | CGC_GATE_UDEC_IT |       \
+     CGC_GATE_UDEC_DB | CGC_GATE_UDEC_MP | CGC_GATE_WCB | CGC_GATE_SCPU)
 
-static void field(u32 r, u32 mask, u32 value)
-{
-    wr(r, (rd(r) & ~mask) | value);
-}
+static void field(u32 r, u32 mask, u32 value) { wr(r, (rd(r) & ~mask) | value); }
 
 /* Clocks and units. */
 void encoder_begin(u32 codec, u32 suvd_gate, u32 kind)
@@ -58,12 +56,9 @@ void encoder_begin(u32 codec, u32 suvd_gate, u32 kind)
         { VCN_UNKNOWN_3B0, 0 },
     };
     static const struct setting windows[] = {
-        { VCN_LINE_H(0), 0 },
-        { VCN_LINE_H_SIZE(0), 0x5000006 },
-        { VCN_LINE_H(1), 0 },
-        { VCN_LINE_H_SIZE(1), 0x5000006 },
-        { VCN_LINE_H(2), 0 },
-        { VCN_LINE_H_SIZE(2), 0x5000006 },
+        { VCN_LINE_H(0), 0 }, { VCN_LINE_H_SIZE(0), 0x5000006 },
+        { VCN_LINE_H(1), 0 }, { VCN_LINE_H_SIZE(1), 0x5000006 },
+        { VCN_LINE_H(2), 0 }, { VCN_LINE_H_SIZE(2), 0x5000006 },
     };
 
     u32 unit = codec & 15u;
@@ -72,7 +67,7 @@ void encoder_begin(u32 codec, u32 suvd_gate, u32 kind)
     ctx_wr(ixVCN_UNKNOWN(0x190), 0x37087u);
     wr(VCN_UNKNOWN_3BA, 3);
     wr(VCN_UNKNOWN_2CE, 0x5555u);
-    buffer(VCN_BUFFER_CREDITS(5), 0x33cb1c13u);             /* ? */
+    buffer(VCN_BUFFER_CREDITS(5), 0x33cb1c13u); /* ? */
     wr(VCN_UNKNOWN_2CF, 0x12450410u);
     wr(UVD_TOP_CTRL, codec);
 
@@ -98,7 +93,7 @@ void encoder_begin(u32 codec, u32 suvd_gate, u32 kind)
     wr(VCN_SEARCH_CTRL, codec);
     wr(VCN_INTER_CTRL, 0x40400u | unit);
     wr(VCN_RESIDUAL_CTRL, 0x1e1000u | unit);
-    wr(VCN_DEBLOCK_CTRL, 0x20100u | kind | unit);   /* CABAC in H.264, 10 bit */
+    wr(VCN_DEBLOCK_CTRL, 0x20100u | kind | unit); /* CABAC in H.264, 10 bit */
     wr(VCN_ENTROPY_CTRL, codec << 1);
     wr(VCN_UNKNOWN_6D2, 0);
     wr(VCN_MV_CTRL, 0x40100u | unit);
@@ -136,29 +131,30 @@ static void finish(void)
 void encoder_surfaces(volatile struct encoder *e, u32 p_picture, u32 limit)
 {
     static const u32 configs[] = {
-        UVD_MIF_RECON1_ADDR_CONFIG,
-        UVD_MIF_RECON1_UV_ADDR_CONFIG,
-        UVD_MIF_CURR_ADDR_CONFIG,
-        UVD_MIF_CURR_UV_ADDR_CONFIG,
-        UVD_MIF_REF_ADDR_CONFIG,
-        UVD_MIF_REF_UV_ADDR_CONFIG,
+        UVD_MIF_RECON1_ADDR_CONFIG,  UVD_MIF_RECON1_UV_ADDR_CONFIG, UVD_MIF_CURR_ADDR_CONFIG,
+        UVD_MIF_CURR_UV_ADDR_CONFIG, UVD_MIF_REF_ADDR_CONFIG,       UVD_MIF_REF_UV_ADDR_CONFIG,
     };
     u32 config = rd(UVD_GFX10_ADDR_CONFIG) & 0x18703fu, tiling = e->picture[8], i;
-    u32 align = tiling > 8u ? 0xffffu : tiling ? 0xfffu : 0u, luma = e->picture[3], chroma = e->picture[5];
+    u32 align = tiling > 8u ? 0xffffu
+                : tiling    ? 0xfffu
+                            : 0u,
+        luma = e->picture[3], chroma = e->picture[5];
     u32 ten = e->output[3];
     u32 input_pitches = ((e->picture[7] - 1u) << 16) | (e->picture[6] - 1u);
     u32 pitches = (((e->context[4] >> 1) - 1u) << 16) | (e->context[3] - 1u);
 
     wr(VCN_SOURCE_LUMA_OFFSET, luma & align);
     wr(VCN_SOURCE_CHROMA_OFFSET, chroma & align);
-    wr(VCN_SOURCE_LAYOUT, 0x8400a0u | (ten ? 0x50u : 0u) | (tiling << 13) | (tiling << 8) | (((0x05a0u >> ((tiling & 3u) << 2)) & 15u)));
+    wr(VCN_SOURCE_LAYOUT, 0x8400a0u | (ten ? 0x50u : 0u) | (tiling << 13) | (tiling << 8) |
+                              (((0x05a0u >> ((tiling & 3u) << 2)) & 15u)));
     for (i = 0; i < 6u; i++)
         wr(configs[i], config);
     set_base(VCN_BASE_TABLES, luma & ~align, e->picture[2]);
     set_base(VCN_BASE_SOURCE_CHROMA, chroma & ~align, e->picture[4]);
     wr(VCN_SOURCE_PITCH, input_pitches);
     set_base(VCN_BASE_REF_60D, e->context[1], e->context[0]);
-    wr(VCN_RECON_LAYOUT, 0x100210au | (ten ? 5u : 0u));           /* the pictures of the encoder use 256-byte tiles */
+    wr(VCN_RECON_LAYOUT,
+       0x100210au | (ten ? 5u : 0u)); /* the pictures of the encoder use 256-byte tiles */
     set_base(VCN_BASE_RECON_60B, e->context[1], e->context[0]);
     wr(VCN_RECON_LUMA_OFFSET, e->context[6u + 2u * e->picture[10]]);
     wr(VCN_RECON_CHROMA_OFFSET, e->context[7u + 2u * e->picture[10]]);
@@ -178,7 +174,7 @@ void encoder_surfaces(volatile struct encoder *e, u32 p_picture, u32 limit)
     wr(VCN_UNKNOWN_2C7, 0);
     (void)rd(VCN_UNKNOWN_2C7);
     wr(VCN_UNKNOWN_2D1, 0);
-    wr(VCN_STREAM_POSITION, e->stream[4] >> 3);      /* write position */
+    wr(VCN_STREAM_POSITION, e->stream[4] >> 3); /* write position */
     wr(VCN_UNKNOWN_2D0, rd(VCN_UNKNOWN_2D0));
     wr(VCN_STREAM_LIMIT, 0x8000000u | limit);
     wr(VCN_ACTIVITY_CTRL, 0x4000u);
@@ -203,14 +199,16 @@ void encoder_input(volatile struct encoder *e, u32 convert)
         input_layout(e);
         table(VCN_SURFACE_UNKNOWN(0x25), 0x100u);
         if (e->init[0] == STANDARD_HEVC) {
-            table(VCN_SURFACE_ENC_SIZE, 0x4000000u | ((((e->init[1] - e->init[3] + 7u) >> 3) & 7u) << 27) | (e->output[2] ? 0x1000000u : 0u));
+            table(VCN_SURFACE_ENC_SIZE, 0x4000000u |
+                                            ((((e->init[1] - e->init[3] + 7u) >> 3) & 7u) << 27) |
+                                            (e->output[2] ? 0x1000000u : 0u));
             table(VCN_SURFACE_UNKNOWN(0x25), 0x100u);
             wr(VCN_UNKNOWN_3BC, 0x32u);
             table(VCN_SURFACE_EFC_UNITS, 0x2c2b2au);
             wr(VCN_UNKNOWN_796, 0x333220u);
             wr(VCN_EFC_UNITS, 0x2c2b2au);
         } else {
-            u32 units = rd(UVD_VERSION) == VERSION_PS5 ? 0x2a4140u : 0x424140u;       /* one per colour */
+            u32 units = rd(UVD_VERSION) == VERSION_PS5 ? 0x2a4140u : 0x424140u; /* one per colour */
 
             wr(VCN_UNKNOWN_3BC, 0x11u);
             table(VCN_SURFACE_EFC_UNITS, units);
@@ -227,15 +225,17 @@ void encoder_input(volatile struct encoder *e, u32 convert)
 }
 
 /* The application can ask for a better or worse picture in some blocks. */
-#define MAP_BLOCKS 2048u                /* that the memory window shows at once */
-static struct { u32 on, lo, hi, first, window; } map;
+#define MAP_BLOCKS 2048u /* that the memory window shows at once */
+static struct {
+    u32 on, lo, hi, first, window;
+} map;
 
 void start_qp_map(volatile struct encoder *e)
 {
     map.on = e->qp_map[0] != 0u && (e->qp_map[1] | e->qp_map[2]) != 0u;
     map.hi = e->qp_map[1];
     map.lo = e->qp_map[2] & ~3u;
-    map.first = 0x80000000u;            /* nothing in the window yet */
+    map.first = 0x80000000u; /* nothing in the window yet */
 }
 
 u32 block_qp(u32 qp, u32 n, int least)
@@ -255,7 +255,7 @@ u32 block_qp(u32 qp, u32 n, int least)
     return v < least ? (u32)least : v > 51 ? 51u : (u32)v;
 }
 
-void encoder_timers(void)              /* ? */
+void encoder_timers(void) /* ? */
 {
     ctx_wr(ixVCN_UNKNOWN(0x19a), 0x3e801f4u);
     ctx_wr(ixVCN_UNKNOWN(0x19b), 0x7d005dcu);
@@ -308,7 +308,8 @@ void fill_byte(void)
 
 /* The driver sends the slice header as pieces of bits to copy, with gaps for
  * what only the firmware knows; `gap` writes those. */
-int write_header(volatile struct encoder *e, void (*gap)(volatile struct encoder *, u32, u32, int), u32 first, int qp_delta)
+int write_header(volatile struct encoder *e, void (*gap)(volatile struct encoder *, u32, u32, int),
+                 u32 first, int qp_delta)
 {
     enum { STEP_END = 0, STEP_COPY = 1 };
     u32 step, at = 0;
@@ -317,7 +318,8 @@ int write_header(volatile struct encoder *e, void (*gap)(volatile struct encoder
     push(1, 32);
     wr(VCN_WRITER_MODE, 0x380u);
     for (step = 0; step < HEADER_STEPS; step++) {
-        u32 what = e->header[HEADER_DWORDS + 2u * step], bits = e->header[HEADER_DWORDS + 2u * step + 1u];
+        u32 what = e->header[HEADER_DWORDS + 2u * step],
+            bits = e->header[HEADER_DWORDS + 2u * step + 1u];
 
         if (what == STEP_END)
             break;
@@ -333,13 +335,14 @@ int write_header(volatile struct encoder *e, void (*gap)(volatile struct encoder
         }
     }
     if (e->init[0] == STANDARD_H264 && e->misc[1])
-        wr(VCN_WRITER_MODE, 0xffu);         /* H.264 with CABAC fills the last byte with ones */
+        wr(VCN_WRITER_MODE, 0xffu); /* H.264 with CABAC fills the last byte with ones */
     if (e->init[0] != STANDARD_H264 || e->misc[1]) {
         fill_byte();
     }
     if (e->init[0] == STANDARD_H264 && e->misc[1])
         wr(VCN_WRITER_MODE, 0x380u);
-    return e->init[0] != STANDARD_H264 || wait_set(VCN_WRITER_STATUS, 2u);    /* the blocks may only follow when this is written */
+    return e->init[0] != STANDARD_H264 ||
+           wait_set(VCN_WRITER_STATUS, 2u); /* the blocks may only follow when this is written */
 }
 
 /* Only for an engine that stopped, never for what an application did wrong. */
@@ -388,8 +391,8 @@ int encoder_accepts(volatile struct encoder *e, u32 limit)
 {
     u32 tiling = e->picture[8];
 
-    return (e->picture[0] == PICTURE_P || e->picture[0] == PICTURE_I) &&
-           e->picture[10] < 34u && (e->picture[0] == PICTURE_I || e->picture[9] < 34u) &&
-           e->context[2] == (e->output[3] ? 0x10000001u : 1u) && tiling < 28u && ((0x0f200e23u >> tiling) & 1u) &&
-           !(e->stream[4] & 7u) && e->stream[4] < limit;
+    return (e->picture[0] == PICTURE_P || e->picture[0] == PICTURE_I) && e->picture[10] < 34u &&
+           (e->picture[0] == PICTURE_I || e->picture[9] < 34u) &&
+           e->context[2] == (e->output[3] ? 0x10000001u : 1u) && tiling < 28u &&
+           ((0x0f200e23u >> tiling) & 1u) && !(e->stream[4] & 7u) && e->stream[4] < limit;
 }
