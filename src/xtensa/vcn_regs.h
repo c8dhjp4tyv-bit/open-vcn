@@ -231,6 +231,8 @@
 #define VCN_MOTION_READ_ROW      0x364u
 #define VCN_RECON_FIELD          0x380u /* 0 frame, 2 top, 0x102 bottom */
 #define VCN_RECON_LAYOUT         0x384u
+#define LAYOUT_NOT_REFERENCE     BIT(24)
+#define LAYOUT_16_BIT            0xc000000u
 #define VCN_RECON_LUMA_OFFSET    0x388u
 #define VCN_RECON_CHROMA_OFFSET  0x389u
 #define VCN_RECON_PITCH          0x38au
@@ -328,16 +330,18 @@
 #define VCN_VP9_QUANT         0x441u
 
 /* Residual data and intra prediction. */
-#define VCN_RESIDUAL_EVENT  0x481u
-#define VCN_RESIDUAL_CTRL   0x482u
-#define VCN_RESIDUAL_STATUS 0x483u
-#define VCN_RESIDUAL_PITCH  0x484u
-#define VCN_RESIDUAL_FORMAT 0x485u
-#define VCN_RESIDUAL_SIZE   0x486u
-#define VCN_INTRA_MODE      0x487u
-#define VCN_RESIDUAL_SLICE  0x488u
-#define VCN_SCALING_DC0     0x48cu
-#define VCN_SCALING_DC1     0x48fu
+#define VCN_RESIDUAL_EVENT   0x481u
+#define VCN_RESIDUAL_CTRL    0x482u
+#define RESIDUAL_TAKE_LISTS  BIT(9)
+#define VCN_RESIDUAL_STATUS  0x483u
+#define RESIDUAL_LISTS_TAKEN BIT(11)
+#define VCN_RESIDUAL_PITCH   0x484u
+#define VCN_RESIDUAL_FORMAT  0x485u
+#define VCN_RESIDUAL_SIZE    0x486u
+#define VCN_INTRA_MODE       0x487u
+#define VCN_RESIDUAL_SLICE   0x488u
+#define VCN_SCALING_DC0      0x48cu
+#define VCN_SCALING_DC1      0x48fu
 
 /* Prediction from other pictures. */
 #define VCN_INTER_EVENT     0x4c1u

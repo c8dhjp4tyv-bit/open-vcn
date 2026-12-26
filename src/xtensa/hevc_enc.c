@@ -64,8 +64,6 @@ static u32 skip_limit(u32 qp)
     return shift ? (v + (1u << (shift - 1u)) - 1u) >> shift : v;
 }
 
-static u32 lines(u32 n) { return (n << 4) | 6u; }
-
 static void place(u32 r, u32 limit_r, u32 start, u32 count)
 {
     wr(r, start);
