@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* Decode a job file made by scripts/mkjob.py on the console, through
  * /dev/vcn_hil: firmware in the emulator (default), the original on the real
- * VCPU (NATIVE=1) or our image on the real VCPU (NATIVE=1 OWN=1).
+ * VCPU (NATIVE=1) or our image on the real VCPU (NATIVE=1 OWN=1).  MOCK=1 needs
+ * no hardware: it only shows what the firmware does, see ports.c.
  * usage: run_jobs <fw> <file.job> <trace|/dev/null> <out.nv12> */
-#include "xtemu.h"
+#include "ports.h"
 #include <stdlib.h>
 #include <string.h>
 #include <fcntl.h>
@@ -23,7 +24,8 @@ static uint64_t base;
 #define CTXVA  (base + ctx_at)
 #define DTVA   (base + target_at)
 
-static int fd, native, quiet;
+static struct vcn *c;
+static int fd, native, mock, quiet;
 static uint64_t ctx_at, target_at;
 static uint32_t rp, ibn;
 
@@ -33,6 +35,8 @@ static void hwr(uint32_t r, uint32_t v)
 { struct vcn_hil_reg g = { r, v }; if (ioctl(fd, VCN_HIL_WR, &g)) { fprintf(stderr, "wr %x: ", r); perror("ioctl"); } }
 static uint32_t hport(uint32_t p, uint32_t v)
 { struct vcn_hil_reg g = { p, v }; if (ioctl(fd, VCN_HIL_PORT, &g)) { fprintf(stderr, "port %x: ", p); perror("ioctl"); exit(4); } return g.v; }
+
+static uint32_t mport(uint32_t p, uint32_t v) { return ports_move(c, p, v); }
 
 static void hselect(uint32_t p)
 { struct vcn_hil_reg g = { p, 0 }; if (ioctl(fd, VCN_HIL_SELECT, &g)) perror("select"); }
@@ -120,21 +124,27 @@ static uint64_t place(FILE *f, uint32_t pictures, int vp9, uint32_t target)
 
 int main(int argc, char **argv)
 {
-    struct vcn *c = vcn_new();
     struct vcn_hil_info info;
     static uint32_t hdr[8], len[2], buf[2 << 20];
-    uint32_t i, k, ok = 0, field, lists;
+    uint32_t i, k, ok = 0, good = 0, field, lists;
     FILE *f, *o;
 
+    c = vcn_new();
     if (argc < 5 || vcn_load(c, argv[1]) || !(f = fopen(argv[2], "rb")) || !(o = fopen(argv[4], "wb"))) {
         fprintf(stderr, "usage: run_jobs <fw> <file.job> <trace> <out.nv12>\n");
         return 2;
     }
     if (fread(hdr, 4, 8, f) != 8 || hdr[0] != 0x424a4356) return 2;
     native = getenv("NATIVE") != NULL;
+    mock = getenv("MOCK") != NULL;
     lists = hdr[7] >> 8;                 /* the message block ends with scaling lists */
     hdr[7] &= 0xff;
     quiet = hdr[6] > 12;
+    if (mock) {
+        info.gpu_addr = 0xf416f00000ull;
+        info.bo_size = (uint32_t)place(f, hdr[6], hdr[7] == 0x11, hdr[5]);
+        goto begin;
+    }
     fd = open("/dev/vcn_hil", O_RDWR);
     if (getenv("OWN")) {
         static uint8_t fw[512 << 10];
@@ -146,13 +156,15 @@ int main(int argc, char **argv)
     }
     alarm(50);
     if (fd < 0 || ioctl(fd, native ? VCN_HIL_BEGIN_NATIVE : VCN_HIL_BEGIN, &info)) { perror("vcn_hil"); return 3; }
-    c->bo = mmap(NULL, info.bo_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, VCN_HIL_MMAP_BO);
+begin:
+    c->bo = mock ? calloc(1, info.bo_size) : mmap(NULL, info.bo_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, VCN_HIL_MMAP_BO);
     if (c->bo == MAP_FAILED) { perror("mmap"); return 3; }
     if (place(f, hdr[6], hdr[7] == 0x11, hdr[5]) > info.bo_size) { fprintf(stderr, "picture too large\n"); return 2; }
     c->bo_va = base = info.gpu_addr;
     c->bo_size = info.bo_size;
-    c->hw = !native; c->hw_rd = hrd; c->hw_wr = hwr; c->rd = rd; c->poll_limit = 1000;
-    if (!native) { c->port = hport; c->select = hselect; }
+    c->hw = !native && !mock; c->hw_rd = hrd; c->hw_wr = hwr; c->rd = mock ? ports_rd : rd; c->poll_limit = 1000;
+    if (mock) c->port = mport;
+    else if (!native) { c->port = hport; c->select = hselect; }
     if (native) {
         hwr(0x629, (uint32_t)RING); hwr(0x628, (uint32_t)(RING >> 32)); hwr(0x264, 0); hwr(0x265, 0);
     } else {
@@ -181,6 +193,11 @@ int main(int argc, char **argv)
         for (i = 0; i < len[0]; i += 4) m32(c, i, buf[i / 4]);
         if (fread(buf, 1, len[1], f) != len[1]) break;
         for (i = 0; i < len[1]; i += 4) w32(c, BSVA + i, buf[i / 4]);
+        if (mock) {
+            const uint32_t *m = (uint32_t *)gpu_ptr(c, 0, MSGVA), *hevc = m;
+            for (i = 0; i < m[2]; i++) if (m[6 + i * 4] == 13) hevc = m + m[7 + i * 4] / 4;
+            ports_picture(hdr[7] ? hdr[7] : 7, gpu_ptr(c, 0, BSVA), len[1], hdr[1], hdr[2], hevc);
+        }
         if (hdr[7] == 0x11) {
             if (fread(buf, 1, 2560, f) != 2560) break;
             for (i = 0; i < 2560; i += 4) m32(c, 0x2000 + i, buf[i / 4]);
@@ -192,10 +209,11 @@ int main(int argc, char **argv)
         cmd(c, hdr[7] == 0x11 ? 4 : 0x204, MSGVA + (lists ? 0x1000 : 0x2000)); cmd(c, 3, MSGVA + 0x1800); cmd(c, 0x100, BSVA); cmd(c, 2, DTVA);
         if (!getenv("NOCNTL")) iw(c, 0x506, 1);
         ok += (uint32_t)submit(c, k + 2);
+        good += gpu_r32(c, 0, MSGVA + 0x1800 + 20);          /* what the firmware reports */
         if (c->stop) break;
         if (field != 1) fwrite(gpu_ptr(c, 0, DTVA), 1, hdr[5], o);
     }
-    printf("%u of %u frames finished\n", ok, hdr[6]);
+    printf("%u of %u frames finished, %u complete\n", ok, hdr[6], good);
     fclose(o);
     if (c->trace) fclose(c->trace);
     return ok != hdr[6];
