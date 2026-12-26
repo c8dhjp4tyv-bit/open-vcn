@@ -318,7 +318,7 @@ static void begin_picture(const struct frame *f)
     wr(VCN_SOURCE_PITCH, 0x7bu);
     wr(VCN_EVENT_ENABLE, EVENT_SLICE_DONE);
     if (f->deep) {
-        wr(VCN_RECON_LAYOUT, layout() | 0xc000000u);
+        wr(VCN_RECON_LAYOUT, layout() | LAYOUT_16_BIT);
         wr(VCN_SOURCE_LAYOUT, 0x10800f0u);
     }
     wr(VCN_PARSER_CTRL, 0xff4029u);
@@ -483,8 +483,7 @@ static void setup_references(const struct frame *f)
 {
     u32 i;
 
-    wr(VCN_REF_TABLE, REF_TABLE_OFFSETS);
-    wr(VCN_REF_TABLE_INDEX, 0);
+    ref_table(REF_TABLE_OFFSETS, 0);
     for (i = 0; i < 3u; i++) {
         wr(VCN_REF_TABLE_DATA, msg8(REFS + i) * f->size);
         wr(VCN_REF_SIZE_INDEX, 1u + 3u * i);
@@ -593,18 +592,6 @@ static void setup_picture(const struct frame *f, u32 last, u32 odd, u32 odd_map,
     wr(VCN_CTX_READ_OFFSET0, CTX_LEFT);
     wr(VCN_CTX_WRITE_SIZE, span);
     wr(VCN_CTX_READ_SIZE, span);
-}
-
-static int block_taken(void)
-{
-    u32 n;
-
-    for (n = 0; n < 200000u; n++) {
-        if (!(rd(VCN_PARSER_PENDING) | rd(VCN_RESIDUAL_EVENT) | rd(VCN_INTER_EVENT) |
-              rd(VCN_MV_EVENT)))
-            return 1;
-    }
-    return 0;
 }
 
 struct tile {

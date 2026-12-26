@@ -3,6 +3,38 @@
  * whose meaning is unknown. */
 #include "engine.h"
 
+void set_all(const struct setting *s, u32 count)
+{
+    for (; count; count--, s++)
+        wr(s->r, s->value);
+}
+
+/* Line buffers and their limits, behind an index and a data register. */
+void buffer(u32 index, u32 value)
+{
+    wr(VCN_BUFFER_INDEX, index);
+    wr(VCN_BUFFER_DATA, value);
+}
+
+void buffers(const struct setting *s, u32 count)
+{
+    for (; count; count--, s++)
+        buffer(s->r, s->value);
+}
+
+/* A line buffer: tag and start in one register, its size in another. */
+void line_buffer(u32 r, u32 size_r, u32 tag, u32 start, u32 count)
+{
+    wr(r, (tag << 24) | start);
+    wr(size_r, lines(count));
+}
+
+void indexed_line_buffer(u32 index, u32 size_index, u32 tag, u32 start, u32 count)
+{
+    buffer(index, (tag << 24) | start);
+    buffer(size_index, lines(count));
+}
+
 void clocks_ready(void)
 {
     wr(UVD_CGC_CTRL, 0);
@@ -101,8 +133,7 @@ void setup_memory(u32 codec)
     wr(VCN_UNKNOWN_21E, 0x1000000u);  /* ? */
     wr(VCN_UNKNOWN_2B4, 0xf0000000u); /* ? */
     for (i = 0; i < 3u; i++) {
-        wr(VCN_BUFFER_INDEX, i);
-        wr(VCN_BUFFER_DATA, arbiter[i]); /* ? */
+        buffer(VCN_BUFFER_CREDITS(i), arbiter[i]);
     }
     wr(UVD_LMI_CTRL, lmi);
     wr(VCN_UNKNOWN_589, 0);
@@ -370,4 +401,33 @@ int layout_supported(u32 flags)
     if (job.swizzle == 0u)
         return job.mode <= 1u; /* GFX10 or GFX9 addressing */
     return job.swizzle < 28u && ((0x0f200e22u >> job.swizzle) & 1u) && job.mode == 0u;
+}
+
+/* Tables of the prediction unit: values follow in VCN_REF_TABLE_DATA. */
+void ref_table(u32 which, u32 index)
+{
+    wr(VCN_REF_TABLE, which);
+    wr(VCN_REF_TABLE_INDEX, index);
+}
+
+/* Load a table from VCN_BASE_TABLES into the engine, as one line. */
+void load_table(u32 bytes, u32 how)
+{
+    wr(MDM_DMA_CMD, 0x40000000u);
+    wr(MDM_DMA_CMD, 0x01000001u | (((bytes >> 3) - 1u) << 8));
+    wr(MDM_DMA_CMD, how);
+}
+
+/* The parser and the picture units take the next block when the registers
+ * with the state of the last one are 0. */
+int block_taken(void)
+{
+    u32 n;
+
+    for (n = 0; n < 200000u; n++) {
+        if (!(rd(VCN_PARSER_PENDING) | rd(VCN_RESIDUAL_EVENT) | rd(VCN_INTER_EVENT) |
+              rd(VCN_MV_EVENT)))
+            return 1;
+    }
+    return 0;
 }

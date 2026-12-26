@@ -5,15 +5,6 @@
 #include "encode.h"
 #include "engine.h"
 
-struct setting {
-    u32 r, value;
-};
-void set_all(const struct setting *s, u32 count);
-void buffer(u32 index, u32 value);
-void buffers(const struct setting *s, u32 count);
-#define SET(list)     set_all(list, sizeof(list) / sizeof(list[0]))
-#define BUFFERS(list) buffers(list, sizeof(list) / sizeof(list[0]))
-
 /* What to wait for in MDM_ENC_PIPE_BUSY. */
 #define BUSY_ANY           0x1fff003fu
 #define BUSY_FETCH         (BUSY_RD_CUR | BUSY_RD_REF)

@@ -105,23 +105,6 @@ static u32 bits_for(u32 n)
     return b;
 }
 
-/* A buffer: tag and start in one register, number of lines in another. */
-static u32 lines(u32 n) { return (n << 4) | 6u; }
-
-static void buffer(u32 r, u32 limit_r, u32 tag, u32 start, u32 count)
-{
-    wr(r, (tag << 24) | start);
-    wr(limit_r, lines(count));
-}
-
-static void indexed_buffer(u32 index, u32 limit_index, u32 tag, u32 start, u32 count)
-{
-    wr(VCN_BUFFER_INDEX, index);
-    wr(VCN_BUFFER_DATA, (tag << 24) | start);
-    wr(VCN_BUFFER_INDEX, limit_index);
-    wr(VCN_BUFFER_DATA, lines(count));
-}
-
 /* Most buffers hold one line of the picture, so their place depends on the
  * width. */
 static void setup_line_buffers(u32 cols, u32 log2ctb)
@@ -139,37 +122,37 @@ static void setup_line_buffers(u32 cols, u32 log2ctb)
     wr(VCN_LINE_B_SIZE(10), 0x401u);
     wr(VCN_LINE_B(0), 0x2000180u);
     wr(VCN_LINE_B_SIZE(0), 0x6007u);
-    buffer(VCN_LINE_B(5), VCN_LINE_B_SIZE(5), 0x10, 0x10780, 0x200);
-    buffer(VCN_LINE_B(6), VCN_LINE_B_SIZE(6), 0x08, 0x10b80, 0x80);
-    buffer(VCN_LINE_B(7), VCN_LINE_B_SIZE(7), 0x08, 0x10c80, 0x80);
+    line_buffer(VCN_LINE_B(5), VCN_LINE_B_SIZE(5), 0x10, 0x10780, 0x200);
+    line_buffer(VCN_LINE_B(6), VCN_LINE_B_SIZE(6), 0x08, 0x10b80, 0x80);
+    line_buffer(VCN_LINE_B(7), VCN_LINE_B_SIZE(7), 0x08, 0x10c80, 0x80);
     at = 0xd80u;
-    buffer(VCN_LINE_B(3), VCN_LINE_B_SIZE(3), k, at, w / 8u);
-    buffer(VCN_LINE_D(0), VCN_LINE_D_SIZE(0), 0x10, 0x10000, 0x200);
-    buffer(VCN_LINE_D(1), VCN_LINE_D_SIZE(1), 0x10, 0x10400, 0x100);
-    buffer(VCN_LINE_A(11), VCN_LINE_A_SIZE(11), 0x14, 0, 0x320);
-    buffer(VCN_LINE_A(12), VCN_LINE_A_SIZE(12), 0x14, 0x320, 0x1e0);
+    line_buffer(VCN_LINE_B(3), VCN_LINE_B_SIZE(3), k, at, w / 8u);
+    line_buffer(VCN_LINE_D(0), VCN_LINE_D_SIZE(0), 0x10, 0x10000, 0x200);
+    line_buffer(VCN_LINE_D(1), VCN_LINE_D_SIZE(1), 0x10, 0x10400, 0x100);
+    line_buffer(VCN_LINE_A(11), VCN_LINE_A_SIZE(11), 0x14, 0, 0x320);
+    line_buffer(VCN_LINE_A(12), VCN_LINE_A_SIZE(12), 0x14, 0x320, 0x1e0);
     at += w / 8u;
-    buffer(VCN_LINE_B(2), VCN_LINE_B_SIZE(2), k, at, w / 8u);
+    line_buffer(VCN_LINE_B(2), VCN_LINE_B_SIZE(2), k, at, w / 8u);
     at += w / 8u;
     wr(VCN_LINE_B(4), ((w << 17) * (4u / k)) | at);
     wr(VCN_LINE_B_SIZE(4), lines(cols));
     at += cols;
-    buffer(VCN_LINE_B(1), VCN_LINE_B_SIZE(1), 0x3e, at, 0x7c);
+    line_buffer(VCN_LINE_B(1), VCN_LINE_B_SIZE(1), 0x3e, at, 0x7c);
     wr(VCN_LINE_C(0), k >> t << 26);
     wr(VCN_LINE_C_SIZE(0), lines(units));
-    buffer(VCN_LINE_C(1), VCN_LINE_C_SIZE(1), 0x01, 0x800000u | (units), 0x300);
-    buffer(VCN_LINE_C(2), VCN_LINE_C_SIZE(2), k == 4u ? 0x20 : 0x40, units + 0x300u, 0x80);
-    buffer(VCN_LINE_C(3), VCN_LINE_C_SIZE(3), k == 4u ? 0x20 : 0x40, units + 0x380u, 0x80);
-    buffer(VCN_LINE_C(4), VCN_LINE_C_SIZE(4), 0x02, units + 0x400u, 0x1b8);
-    buffer(VCN_LINE_A(0), VCN_LINE_A_SIZE(0), wide ? 0x14 : 0x0a, 0x500, line);
+    line_buffer(VCN_LINE_C(1), VCN_LINE_C_SIZE(1), 0x01, 0x800000u | (units), 0x300);
+    line_buffer(VCN_LINE_C(2), VCN_LINE_C_SIZE(2), k == 4u ? 0x20 : 0x40, units + 0x300u, 0x80);
+    line_buffer(VCN_LINE_C(3), VCN_LINE_C_SIZE(3), k == 4u ? 0x20 : 0x40, units + 0x380u, 0x80);
+    line_buffer(VCN_LINE_C(4), VCN_LINE_C_SIZE(4), 0x02, units + 0x400u, 0x1b8);
+    line_buffer(VCN_LINE_A(0), VCN_LINE_A_SIZE(0), wide ? 0x14 : 0x0a, 0x500, line);
     {
         u32 end = 0x500u + line;
-        buffer(VCN_LINE_A(1), VCN_LINE_A_SIZE(1), 0x24, end, 0x90);
-        buffer(VCN_LINE_A(2), VCN_LINE_A_SIZE(2), 0x24, end + 0x90u, 0x90);
-        buffer(VCN_LINE_A(3), VCN_LINE_A_SIZE(3), 0x22, end + 0x120u, 0x44);
-        buffer(VCN_LINE_A(4), VCN_LINE_A_SIZE(4), 0x22, end + 0x164u, 0x44);
-        buffer(VCN_LINE_A(5), VCN_LINE_A_SIZE(5), job.height > 4096u ? 0x04 : 0x02, end + 0x1a8u,
-               big ? 0x800 : 0x400);
+        line_buffer(VCN_LINE_A(1), VCN_LINE_A_SIZE(1), 0x24, end, 0x90);
+        line_buffer(VCN_LINE_A(2), VCN_LINE_A_SIZE(2), 0x24, end + 0x90u, 0x90);
+        line_buffer(VCN_LINE_A(3), VCN_LINE_A_SIZE(3), 0x22, end + 0x120u, 0x44);
+        line_buffer(VCN_LINE_A(4), VCN_LINE_A_SIZE(4), 0x22, end + 0x164u, 0x44);
+        line_buffer(VCN_LINE_A(5), VCN_LINE_A_SIZE(5), job.height > 4096u ? 0x04 : 0x02,
+                    end + 0x1a8u, big ? 0x800 : 0x400);
         wr(VCN_BUFFER_CTRL, big ? 0x20002u : 2u);
         wr(VCN_BUFFER_MAP_489, 0x14131210u); /* order of the buffers ? */
         wr(VCN_BUFFER_MAP_48A, 0x11310030u);
@@ -179,17 +162,17 @@ static void setup_line_buffers(u32 cols, u32 log2ctb)
         wr(VCN_BUFFER_MAP_50E, 0x2120u);
         wr(VCN_BUFFER_MAP_50F, 0x242322u);
         if (!big) {
-            buffer(VCN_LINE_A(13), VCN_LINE_A_SIZE(13), 0x10, end + 0x5a8u, 0x360);
-            buffer(VCN_LINE_A(14), VCN_LINE_A_SIZE(14), 0x10, end + 0x908u, 0x260);
-            buffer(VCN_LINE_A(15), VCN_LINE_A_SIZE(15), 0x10, end + 0xb68u, 0x300);
-            indexed_buffer(VCN_LINE_F(6), VCN_LINE_F_SIZE(6), 0x0e, 0x600, 0xe00);
-            buffer(VCN_LINE_B(8), VCN_LINE_B_SIZE(8), 0x0e, at + 0x7cu, 0xe00);
-            indexed_buffer(VCN_LINE_E(1), VCN_LINE_E_SIZE(1), 0x06, units + 0x5b8u, 0x600);
-            indexed_buffer(VCN_LINE_F(5), VCN_LINE_F_SIZE(5), 0x06, 0x1400, 0x600);
-            indexed_buffer(VCN_LINE_F(7), VCN_LINE_F_SIZE(7), 0x08, 0x11a00, 0x50);
-            indexed_buffer(VCN_LINE_F(4), VCN_LINE_F_SIZE(4), 0x0a, 0x1aa0, 0x140);
-            indexed_buffer(VCN_LINE_E(0), VCN_LINE_E_SIZE(0), 0x0a, units + 0xbb8u, 0xa0);
-            indexed_buffer(VCN_LINE_E(2), VCN_LINE_E_SIZE(2), 0x10, units + 0xc58u, 0x3c0);
+            line_buffer(VCN_LINE_A(13), VCN_LINE_A_SIZE(13), 0x10, end + 0x5a8u, 0x360);
+            line_buffer(VCN_LINE_A(14), VCN_LINE_A_SIZE(14), 0x10, end + 0x908u, 0x260);
+            line_buffer(VCN_LINE_A(15), VCN_LINE_A_SIZE(15), 0x10, end + 0xb68u, 0x300);
+            indexed_line_buffer(VCN_LINE_F(6), VCN_LINE_F_SIZE(6), 0x0e, 0x600, 0xe00);
+            line_buffer(VCN_LINE_B(8), VCN_LINE_B_SIZE(8), 0x0e, at + 0x7cu, 0xe00);
+            indexed_line_buffer(VCN_LINE_E(1), VCN_LINE_E_SIZE(1), 0x06, units + 0x5b8u, 0x600);
+            indexed_line_buffer(VCN_LINE_F(5), VCN_LINE_F_SIZE(5), 0x06, 0x1400, 0x600);
+            indexed_line_buffer(VCN_LINE_F(7), VCN_LINE_F_SIZE(7), 0x08, 0x11a00, 0x50);
+            indexed_line_buffer(VCN_LINE_F(4), VCN_LINE_F_SIZE(4), 0x0a, 0x1aa0, 0x140);
+            indexed_line_buffer(VCN_LINE_E(0), VCN_LINE_E_SIZE(0), 0x0a, units + 0xbb8u, 0xa0);
+            indexed_line_buffer(VCN_LINE_E(2), VCN_LINE_E_SIZE(2), 0x10, units + 0xc58u, 0x3c0);
         }
     }
 }
@@ -218,7 +201,7 @@ static void begin_picture(u32 deep)
     wr(VCN_EVENT_ENABLE, EVENT_SLICE_DONE);
     wr(VCN_PARSER_CTRL, 0xff400cu);
     if (deep) { /* 16-bit target */
-        wr(VCN_RECON_LAYOUT, layout() | 0xc000000u);
+        wr(VCN_RECON_LAYOUT, layout() | LAYOUT_16_BIT);
         wr(VCN_SOURCE_LAYOUT, 0x10800f0u);
     }
     enable_picture_units(CODEC_HEVC, CODEC_HEVC, (deep ? 0x50000000u : 0u) | CODEC_HEVC);
@@ -506,13 +489,6 @@ static int read_header(struct header *h, u32 blocks)
     return skip_entry_points(pps);
 }
 
-/* Indexed table of the prediction unit. */
-static void pred_table(u32 which, u32 index)
-{
-    wr(VCN_REF_TABLE, which);
-    wr(VCN_REF_TABLE_INDEX, index);
-}
-
 static int poc_of(u32 ref) { return (int)job.hevc[REF_POC / 4 + ref]; }
 
 /* 0x7f: the driver does not know the picture, as after a jump in the stream. */
@@ -608,21 +584,21 @@ static void setup_references(const struct header *h, const struct geometry *g)
 {
     u32 l, i, col;
 
-    pred_table(REF_TABLE_OFFSETS, 0);
+    ref_table(REF_TABLE_OFFSETS, 0);
     for (i = 0; i < 17u; i++)
         wr(VCN_REF_TABLE_DATA, i < slot_count() ? i * g->frame : 0u);
     for (l = 0; l < 2u; l++) {
         for (i = 0; i < list_len[l]; i++)
             wr(VCN_REF_LIST0 + l * 16u + i, slot_of(list[l][i]) | (is_long_term(list[l][i]) << 7));
     }
-    pred_table(REF_TABLE_POCS, 0);
+    ref_table(REF_TABLE_POCS, 0);
     for (l = 0; l < 2u; l++) {
         if (l)
             wr(VCN_REF_TABLE_INDEX, 0x10);
         for (i = 0; i < list_len[l]; i++)
             wr(VCN_REF_TABLE_DATA, (u32)poc_of(list[l][i]));
     }
-    pred_table(REF_TABLE_WEIGHTS, 0);
+    ref_table(REF_TABLE_WEIGHTS, 0);
     for (l = 0; l < 2u; l++) {
         if (l)
             wr(VCN_REF_TABLE_INDEX, 0x20);
@@ -662,16 +638,16 @@ static void set_sample_size(u32 deep)
     table(VCN_SURFACE_SAMPLE_FORMAT, deep ? 0x83a0du : 0x380du);
 }
 
+#define HEVC_SCALING_BYTES 992u
+
 static void load_scaling_lists(void)
 {
     wr(VCN_SCALING_DC0, job.hevc[SCALING_DC / 4]);
     wr(VCN_SCALING_DC1, job.hevc[SCALING_DC / 4 + 1]);
     wr(VCN_INPUT_FORMAT, 0x11u);
-    wr(MDM_DMA_CMD, 0x40000000u);
-    wr(MDM_DMA_CMD, 0x01007b01u); /* 992 bytes */
-    wr(MDM_DMA_CMD, 0x8011u);
+    load_table(HEVC_SCALING_BYTES, 0x8011u);
     (void)wait_clear(MDM_DMA_STATUS);
-    wr(VCN_RESIDUAL_CTRL, 0x200u | CODEC_HEVC);
+    wr(VCN_RESIDUAL_CTRL, RESIDUAL_TAKE_LISTS | CODEC_HEVC);
     wr(VCN_RESIDUAL_CTRL, CODEC_HEVC);
 }
 
@@ -701,7 +677,7 @@ static void setup_picture(const struct geometry *g)
     }
     wr(VCN_INTER_PITCH, (g->height << 16) | g->stride);
     wr(VCN_RECON_LAYOUT,
-       layout() | (g->depth ? 0xc000000u : 0u) | (msg8(NON_REF) ? 0x1000000u : 0u));
+       layout() | (g->depth ? LAYOUT_16_BIT : 0u) | (msg8(NON_REF) ? LAYOUT_NOT_REFERENCE : 0u));
     wr(VCN_SAMPLE_FORMAT_3A9, g->depth ? 0x480822u : 0x400822u);
     wr(VCN_DPB_LUMA_OFFSET, cur * g->frame);
     wr(VCN_DPB_CHROMA_OFFSET, cur * g->frame + g->luma);
@@ -779,20 +755,6 @@ static void setup_slice(const struct header *h, const struct geometry *g)
     wr(VCN_INTER_LISTS,
        (0x4000000u << g->depth) | (list_len[1] << 8) | (list_len[0] << 2) | h->weighted);
     wr(VCN_UNKNOWN_4F6, 0x80u << g->depth);
-}
-
-/* The parser and the picture units take the next block when the registers
- * with the state of the last one are 0. */
-static int block_taken(void)
-{
-    u32 n;
-
-    for (n = 0; n < 200000u; n++) {
-        if (!(rd(VCN_PARSER_PENDING) | rd(VCN_RESIDUAL_EVENT) | rd(VCN_INTER_EVENT) |
-              rd(VCN_MV_EVENT)))
-            return 1;
-    }
-    return 0;
 }
 
 /* A block: its place, its tile, and its number in decoding order. */
