@@ -121,19 +121,20 @@ static int qp_step(u32 a, u32 b)
  * complex the video is.  What was spent too much is saved over 24 pictures. */
 static u32 bits_per_picture(u32 n)
 {
-    return enc.rate_layer[n][5] > 0xffffffu ? 0xffffffu : enc.rate_layer[n][5];
+    return enc.rate_layer[n].bits_per_picture > 0xffffffu ? 0xffffffu
+                                                          : enc.rate_layer[n].bits_per_picture;
 }
 
 static u32 choose_qp(u32 intra)
 {
     u32 n = enc.layer, k = intra ? 0u : 1u, target = bits_per_picture(n),
-        limit = enc.rate_layer[n][6];
-    int qp = (int)enc.rate_picture[n][k], low = (int)enc.rate_picture[n][3u + 2u * k];
-    int high = (int)enc.rate_picture[n][4u + 2u * k], surplus = (int)enc.surplus[n], goal;
+        limit = enc.rate_layer[n].peak_bits_per_picture;
+    int qp = (int)enc.rate_picture[n].qp[k], low = (int)enc.rate_picture[n].range[k].min;
+    int high = (int)enc.rate_picture[n].range[k].max, surplus = (int)enc.surplus[n], goal;
 
     if (high <= 0 || high > 51)
         high = 51;
-    if (enc.rate_session[0] != 0u && target != 0u) {
+    if (enc.rate_session.method != 0u && target != 0u) {
         goal = (int)target - surplus / 24;
         if (surplus > 12 * (int)target)
             goal -= (surplus - 12 * (int)target) / 4;
@@ -170,7 +171,7 @@ static u32 choose_qp(u32 intra)
         } else if (enc.last_bits[n][1u - k]) {
             qp = (int)enc.last_qp[n][1u - k] + (intra ? 0 : 2);
         } else { /* first picture: guess from bits per block */
-            u32 blocks = (enc.init[1] >> 4) * (enc.init[2] >> 4);
+            u32 blocks = (enc.init.width >> 4) * (enc.init.height >> 4);
 
             qp = 30 - qp_step((u32)goal, blocks * 80u);
         }
@@ -208,36 +209,37 @@ static void count_bits(u32 intra, u32 qp, u32 bits)
 /* NV12, P010 or RGB in.  10 bit out only in HEVC and from an input with 10 bit. */
 static int format_supported(void)
 {
-    u32 packing = enc.input[6], rgb = packing >= PACKING_RGB,
+    u32 packing = enc.input.packing, rgb = packing >= PACKING_RGB,
         deep = packing == PACKING_P010 || packing == 5u || packing == 8u;
 
-    if (packing > 8u || !((0x1b3u >> packing) & 1u) || enc.input[5] != deep ||
-        enc.input[1] != rgb || enc.input[3] != rgb)
+    if (packing > 8u || !((0x1b3u >> packing) & 1u) || enc.input.depth != deep ||
+        enc.input.space != rgb || enc.input.subsampling != rgb)
         return 0;
-    return enc.output[3] == 0u || (enc.output[3] == 1u && deep && enc.init[0] == STANDARD_HEVC);
+    return enc.output.depth == 0u ||
+           (enc.output.depth == 1u && deep && enc.init.standard == STANDARD_HEVC);
 }
 
 static void encode_picture(u32 vmid, u32 task, u32 feedbacks)
 {
     struct encoder_result r = { 0, 0 };
-    u32 intra = enc.picture[0] != PICTURE_P, qp, ok = 0, p;
+    u32 intra = enc.picture.type != PICTURE_P, qp, ok = 0, p;
 
     qp = choose_qp(intra);
-    if (enc.magic == MAGIC && enc.init[0] == STANDARD_H264 && format_supported())
+    if (enc.magic == MAGIC && enc.init.standard == STANDARD_H264 && format_supported())
         ok = (u32)h264_encode(&enc, vmid, qp, &r);
-    if (enc.magic == MAGIC && enc.init[0] == STANDARD_HEVC && format_supported())
+    if (enc.magic == MAGIC && enc.init.standard == STANDARD_HEVC && format_supported())
         ok = (u32)hevc_encode(&enc, qp, &r);
     if (ok)
         count_bits(intra, qp, (r.bytes - r.padding) << 3);
-    if (!feedbacks || !(enc.feedback[1] | enc.feedback[2]))
+    if (!feedbacks || !(enc.feedback.address_hi | enc.feedback.address_lo))
         return;
-    p = map_data(enc.feedback[2], enc.feedback[1]);
+    p = map_data(enc.feedback.address_lo, enc.feedback.address_hi);
     MEM32(p) = task;
     MEM32(p + 4u) = ok;
     MEM32(p + 8u) = 1;
     MEM32(p + 12u) = 0;
     MEM32(p + 16u) = 1;
-    MEM32(p + 20u) = enc.stream[4];
+    MEM32(p + 20u) = enc.stream.offset;
     MEM32(p + 24u) = r.bytes;
     MEM32(p + 28u) = 0;
     MEM32(p + 32u) = r.padding;
@@ -253,7 +255,7 @@ static void copy(volatile u32 *to, u32 count, u32 p, u32 have)
         to[i] = MEM32(p + i * 4u);
 }
 
-#define TAKE(member) copy(enc.member, sizeof(enc.member) / 4u, p + 8u, words)
+#define TAKE(member) copy((volatile u32 *)&enc.member, sizeof(enc.member) / 4u, p + 8u, words)
 
 void encode_ib(u32 vmid, u32 lo, u32 hi, u32 dwords)
 {
@@ -312,9 +314,9 @@ void encode_ib(u32 vmid, u32 lo, u32 hi, u32 dwords)
         case P_OUTPUT: TAKE(output); break;
         case P_RATE_PICTURE: /* older form: one value for all types */
             for (i = 0; i < 3u; i++) {
-                enc.rate_picture[enc.layer][i] = MEM32(p + 8u);
-                enc.rate_picture[enc.layer][3u + 2u * i] = MEM32(p + 12u);
-                enc.rate_picture[enc.layer][4u + 2u * i] = MEM32(p + 16u);
+                enc.rate_picture[enc.layer].qp[i] = MEM32(p + 8u);
+                enc.rate_picture[enc.layer].range[i].min = MEM32(p + 12u);
+                enc.rate_picture[enc.layer].range[i].max = MEM32(p + 16u);
             }
             break;
         case P_QUALITY: TAKE(quality); break;
@@ -327,10 +329,10 @@ void encode_ib(u32 vmid, u32 lo, u32 hi, u32 dwords)
         case P_FEEDBACK: TAKE(feedback); break;
         case P_HEVC_SLICES:
         case P_H264_SLICES: TAKE(slices); break;
-        case P_HEVC_MISC:
-        case P_H264_MISC: TAKE(misc); break;
-        case P_HEVC_DEBLOCK:
-        case P_H264_DEBLOCK: TAKE(deblock); break;
+        case P_HEVC_MISC: TAKE(hevc.misc); break;
+        case P_H264_MISC: TAKE(h264.misc); break;
+        case P_HEVC_DEBLOCK: TAKE(hevc.deblock); break;
+        case P_H264_DEBLOCK: TAKE(h264.deblock); break;
         default:
             if (id >= OP_PRESET_FIRST && id <= OP_PRESET_LAST)
                 enc.preset = id - OP_PRESET_FIRST;

@@ -115,14 +115,14 @@ void encoder_surfaces(volatile struct encoder *e, u32 p_picture, u32 limit)
         UVD_MIF_RECON1_ADDR_CONFIG,  UVD_MIF_RECON1_UV_ADDR_CONFIG, UVD_MIF_CURR_ADDR_CONFIG,
         UVD_MIF_CURR_UV_ADDR_CONFIG, UVD_MIF_REF_ADDR_CONFIG,       UVD_MIF_REF_UV_ADDR_CONFIG,
     };
-    u32 config = rd(UVD_GFX10_ADDR_CONFIG) & 0x18703fu, tiling = e->picture[8], i;
+    u32 config = rd(UVD_GFX10_ADDR_CONFIG) & 0x18703fu, tiling = e->picture.tiling, i;
     u32 align = tiling > 8u ? 0xffffu
                 : tiling    ? 0xfffu
                             : 0u,
-        luma = e->picture[3], chroma = e->picture[5];
-    u32 ten = e->output[3];
-    u32 input_pitches = ((e->picture[7] - 1u) << 16) | (e->picture[6] - 1u);
-    u32 pitches = (((e->context[4] >> 1) - 1u) << 16) | (e->context[3] - 1u);
+        luma = e->picture.luma_lo, chroma = e->picture.chroma_lo;
+    u32 ten = e->output.depth;
+    u32 input_pitches = ((e->picture.chroma_pitch - 1u) << 16) | (e->picture.luma_pitch - 1u);
+    u32 pitches = (((e->context.chroma_pitch >> 1) - 1u) << 16) | (e->context.luma_pitch - 1u);
 
     wr(VCN_SOURCE_LUMA_OFFSET, luma & align);
     wr(VCN_SOURCE_CHROMA_OFFSET, chroma & align);
@@ -130,59 +130,59 @@ void encoder_surfaces(volatile struct encoder *e, u32 p_picture, u32 limit)
                               (((0x05a0u >> ((tiling & 3u) << 2)) & 15u)));
     for (i = 0; i < 6u; i++)
         wr(configs[i], config);
-    set_base(VCN_BASE_TABLES, luma & ~align, e->picture[2]);
-    set_base(VCN_BASE_SOURCE_CHROMA, chroma & ~align, e->picture[4]);
+    set_base(VCN_BASE_TABLES, luma & ~align, e->picture.luma_hi);
+    set_base(VCN_BASE_SOURCE_CHROMA, chroma & ~align, e->picture.chroma_hi);
     wr(VCN_SOURCE_PITCH, input_pitches);
-    set_base(VCN_BASE_REF_60D, e->context[1], e->context[0]);
+    set_base(VCN_BASE_REF_60D, e->context.address_lo, e->context.address_hi);
     wr(VCN_RECON_LAYOUT,
        0x100210au | (ten ? 5u : 0u)); /* the pictures of the encoder use 256-byte tiles */
-    set_base(VCN_BASE_RECON_60B, e->context[1], e->context[0]);
-    wr(VCN_RECON_LUMA_OFFSET, e->context[6u + 2u * e->picture[10]]);
-    wr(VCN_RECON_CHROMA_OFFSET, e->context[7u + 2u * e->picture[10]]);
+    set_base(VCN_BASE_RECON_60B, e->context.address_lo, e->context.address_hi);
+    wr(VCN_RECON_LUMA_OFFSET, e->context.pictures[e->picture.output].luma);
+    wr(VCN_RECON_CHROMA_OFFSET, e->context.pictures[e->picture.output].chroma);
     wr(VCN_RECON_PITCH, pitches);
     if (p_picture) {
-        if (e->init[0] == STANDARD_H264) {
+        if (e->init.standard == STANDARD_H264) {
             table(VCN_SURFACE_UNKNOWN(0x14), 1);
             wr(VCN_UNKNOWN_35C, 0);
             wr(VCN_UNKNOWN_35D, 0);
         }
-        wr(VCN_REF_LUMA_OFFSET, e->context[6u + 2u * e->picture[9]]);
-        wr(VCN_REF_CHROMA_OFFSET, e->context[7u + 2u * e->picture[9]]);
+        wr(VCN_REF_LUMA_OFFSET, e->context.pictures[e->picture.reference].luma);
+        wr(VCN_REF_CHROMA_OFFSET, e->context.pictures[e->picture.reference].chroma);
         wr(VCN_REF_PITCH, pitches);
     }
     wr(VCN_UNKNOWN_2E2, 0);
-    set_base(VCN_BASE_STREAM, e->stream[2], e->stream[1]);
+    set_base(VCN_BASE_STREAM, e->stream.address_lo, e->stream.address_hi);
     wr(VCN_UNKNOWN_2C7, 0);
     (void)rd(VCN_UNKNOWN_2C7);
     wr(VCN_UNKNOWN_2D1, 0);
-    wr(VCN_STREAM_POSITION, e->stream[4] >> 3); /* write position */
+    wr(VCN_STREAM_POSITION, e->stream.offset >> 3); /* write position */
     wr(VCN_UNKNOWN_2D0, rd(VCN_UNKNOWN_2D0));
     wr(VCN_STREAM_LIMIT, 0x8000000u | limit);
     wr(VCN_ACTIVITY_CTRL, 0x4000u);
-    wr(VCN_ACTIVITY_RULE, e->quality[0] ? ACTIVITY_RULE(e->output[3]) : 0u);
+    wr(VCN_ACTIVITY_RULE, e->quality.by_activity ? ACTIVITY_RULE(e->output.depth) : 0u);
 }
 
 /* Order of the colours in memory. */
 void input_layout(volatile struct encoder *e)
 {
-    table(VCN_SURFACE_INPUT_ORDER, e->input[6] >= 7u ? 0x5au : 0x52u);
+    table(VCN_SURFACE_INPUT_ORDER, e->input.packing >= 7u ? 0x5au : 0x52u);
 }
 
 /* Samples of 10 bit come in 16 bits, in the upper ones. */
 void encoder_input(volatile struct encoder *e, u32 convert)
 {
-    u32 wide = e->input[6] == PACKING_P010;
+    u32 wide = e->input.packing == PACKING_P010;
 
     if (input_is_rgb(e)) {
-        if (e->input[5])
+        if (e->input.depth)
             convert += 0x20080200u;
         wr(VCN_INPUT_FORMAT, convert);
         input_layout(e);
         table(VCN_SURFACE_UNKNOWN(0x25), 0x100u);
-        if (e->init[0] == STANDARD_HEVC) {
-            table(VCN_SURFACE_ENC_SIZE, 0x4000000u |
-                                            ((((e->init[1] - e->init[3] + 7u) >> 3) & 7u) << 27) |
-                                            (e->output[2] ? 0x1000000u : 0u));
+        if (e->init.standard == STANDARD_HEVC) {
+            table(VCN_SURFACE_ENC_SIZE,
+                  0x4000000u | ((((e->init.width - e->init.padding_x + 7u) >> 3) & 7u) << 27) |
+                      (e->output.location ? 0x1000000u : 0u));
             table(VCN_SURFACE_UNKNOWN(0x25), 0x100u);
             wr(VCN_UNKNOWN_3BC, 0x32u);
             table(VCN_SURFACE_EFC_UNITS, 0x2c2b2au);
@@ -199,7 +199,7 @@ void encoder_input(volatile struct encoder *e, u32 convert)
         return;
     }
     if (wide)
-        convert += e->output[3] ? 0x20080200u : 0xa0080200u;
+        convert += e->output.depth ? 0x20080200u : 0xa0080200u;
     wr(VCN_INPUT_FORMAT, convert);
     table(VCN_SURFACE_INPUT_ORDER, wide ? 0x200u : 0x100u);
     table(VCN_SURFACE_UNKNOWN(0x25), 0x100u);
@@ -213,9 +213,9 @@ static struct {
 
 void start_qp_map(volatile struct encoder *e)
 {
-    map.on = e->qp_map[0] != 0u && (e->qp_map[1] | e->qp_map[2]) != 0u;
-    map.hi = e->qp_map[1];
-    map.lo = e->qp_map[2] & ~3u;
+    map.on = e->qp_map.type != 0u && (e->qp_map.address_hi | e->qp_map.address_lo) != 0u;
+    map.hi = e->qp_map.address_hi;
+    map.lo = e->qp_map.address_lo & ~3u;
     map.first = 0x80000000u; /* nothing in the window yet */
 }
 
@@ -315,14 +315,14 @@ int write_header(volatile struct encoder *e, void (*gap)(volatile struct encoder
             bits -= n;
         }
     }
-    if (e->init[0] == STANDARD_H264 && e->misc[1])
+    if (e->init.standard == STANDARD_H264 && e->h264.misc.cabac)
         wr(VCN_WRITER_MODE, 0xffu); /* H.264 with CABAC fills the last byte with ones */
-    if (e->init[0] != STANDARD_H264 || e->misc[1]) {
+    if (e->init.standard != STANDARD_H264 || e->h264.misc.cabac) {
         fill_byte();
     }
-    if (e->init[0] == STANDARD_H264 && e->misc[1])
+    if (e->init.standard == STANDARD_H264 && e->h264.misc.cabac)
         wr(VCN_WRITER_MODE, 0x380u);
-    return e->init[0] != STANDARD_H264 ||
+    return e->init.standard != STANDARD_H264 ||
            wait_set(VCN_WRITER_STATUS, 2u); /* the blocks may only follow when this is written */
 }
 
@@ -360,20 +360,22 @@ int encoder_end(struct encoder_result *r)
 /* How much of the buffer the picture may fill, counted from its start. */
 u32 encoder_limit(volatile struct encoder *e)
 {
-    u32 limit = e->stream[3];
+    u32 limit = e->stream.size;
 
-    if (e->picture[1] && e->stream[4] < limit && e->picture[1] < limit - e->stream[4])
-        limit = e->stream[4] + e->picture[1];
+    if (e->picture.max_size && e->stream.offset < limit &&
+        e->picture.max_size < limit - e->stream.offset)
+        limit = e->stream.offset + e->picture.max_size;
     return limit > 0x7ffff00u ? 0x7ffff00u : limit;
 }
 
 /* What both codecs ask of the job. */
 int encoder_accepts(volatile struct encoder *e, u32 limit)
 {
-    u32 tiling = e->picture[8];
+    u32 tiling = e->picture.tiling;
 
-    return (e->picture[0] == PICTURE_P || e->picture[0] == PICTURE_I) && e->picture[10] < 34u &&
-           (e->picture[0] == PICTURE_I || e->picture[9] < 34u) &&
-           e->context[2] == (e->output[3] ? 0x10000001u : 1u) && tiling < 28u &&
-           ((0x0f200e23u >> tiling) & 1u) && !(e->stream[4] & 7u) && e->stream[4] < limit;
+    return (e->picture.type == PICTURE_P || e->picture.type == PICTURE_I) &&
+           e->picture.output < 34u &&
+           (e->picture.type == PICTURE_I || e->picture.reference < 34u) &&
+           e->context.tiling == (e->output.depth ? 0x10000001u : 1u) && tiling < 28u &&
+           ((0x0f200e23u >> tiling) & 1u) && !(e->stream.offset & 7u) && e->stream.offset < limit;
 }

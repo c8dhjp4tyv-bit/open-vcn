@@ -36,7 +36,8 @@ static void motion_search(volatile struct encoder *e, u32 w, u32 h)
     wr(VCN_INTER_LISTS, 4);
     wr(VCN_INTER_MODE, 0x10400u);
     wr(VCN_SEARCH_LIMIT_INDEX, 0x38u);
-    wr(VCN_SEARCH_LIMIT_DATA, p[5] | (e->misc[3] ? 0u : 0x200u) | (e->misc[4] ? 0u : 0x400u));
+    wr(VCN_SEARCH_LIMIT_DATA,
+       p[5] | (e->h264.misc.half_pel ? 0u : 0x200u) | (e->h264.misc.quarter_pel ? 0u : 0x400u));
     wr(VCN_SEARCH_LIMIT_INDEX, 0x40u);
     wr(VCN_SEARCH_LIMIT_DATA, 0x11371702u);
     wr(VCN_SEARCH_LIMIT_INDEX, 0x58u);
@@ -163,7 +164,7 @@ static void picture(volatile struct encoder *e, u32 w, u32 h, u32 p_picture)
         { VCN_UNKNOWN_4A3, 0 },        { VCN_SEARCH_LIMIT_INDEX, 0 }, { VCN_SEARCH_LIMIT_DATA, 0 },
         { VCN_UNKNOWN_552, 0 },
     };
-    u32 mbw = w >> 4, mbh = h >> 4, cabac = e->misc[1], i;
+    u32 mbw = w >> 4, mbh = h >> 4, cabac = e->h264.misc.cabac, i;
     /* In 1/16.  With a lower cost P pictures spend more on motion and save it in
      * what is left over: 10 to 25 % for moving video against 16. */
     u32 value = p_picture ? 9u : 16u;
@@ -176,20 +177,21 @@ static void picture(volatile struct encoder *e, u32 w, u32 h, u32 p_picture)
     wr(VCN_MV_CTRL, 0x4010bu);
     wr(VCN_RESIDUAL_SIZE, 0x80000000u | (h << 16) | w);
     wr(VCN_RESIDUAL_FORMAT, 0);
-    wr(VCN_INTRA_MODE, e->misc[0] ? INTRA_CONSTRAINED : 0u);
+    wr(VCN_INTRA_MODE, e->h264.misc.constrained_intra ? INTRA_CONSTRAINED : 0u);
     wr(VCN_RESIDUAL_SLICE, p_picture ? 2u : 4u);
     wr(VCN_UNKNOWN_49C, p_picture ? 0x1100u : 0x100u);
     wr(VCN_WRITER_SIZE, (h << 16) | w);
-    wr(VCN_ENTROPY_CTRL, (cabac ? 0x3236u : 0x3036u) | ((e->misc[2] & 3u) << 10));
+    wr(VCN_ENTROPY_CTRL, (cabac ? 0x3236u : 0x3036u) | ((e->h264.misc.cabac_init & 3u) << 10));
     wr(VCN_ENC_SLICE_TYPE, p_picture ? 1u : 2u);
     wr(VCN_UNKNOWN_6C6, 1);
     wr(VCN_WRITER_MODE, 0x380u);
     wr(VCN_DEBLOCK_BLOCKS, 0x200000u | DEBLOCK_ROWS(mbh) | DEBLOCK_COLS(mbw));
-    wr(VCN_H264_ENC_DEBLOCK, DEBLOCK_MIN_TB(1u) | DEBLOCK_ACROSS_SLICES |
-                                 (e->deblock[0] ? 0u : DEBLOCK_OFF) | DEBLOCK_TC(e->deblock[2]) |
-                                 DEBLOCK_BETA(e->deblock[1]) | DEBLOCK_CR_OFFSET(e->deblock[4]) |
-                                 DEBLOCK_CB_OFFSET(e->deblock[3]));
-    wr(VCN_DEBLOCK_MODE, e->deblock[0] == 1u ? 8u : 0u);
+    wr(VCN_H264_ENC_DEBLOCK,
+       DEBLOCK_MIN_TB(1u) | DEBLOCK_ACROSS_SLICES | (e->h264.deblock.mode ? 0u : DEBLOCK_OFF) |
+           DEBLOCK_TC(e->h264.deblock.beta) | DEBLOCK_BETA(e->h264.deblock.alpha) |
+           DEBLOCK_CR_OFFSET(e->h264.deblock.cr_offset) |
+           DEBLOCK_CB_OFFSET(e->h264.deblock.cb_offset));
+    wr(VCN_DEBLOCK_MODE, e->h264.deblock.mode == 1u ? 8u : 0u);
     wr(VCN_DEBLOCK_SLICE, p_picture ? 0u : 2u);
     wr(VCN_RECON_FIELD, 0);
     wr(VCN_DEBLOCK_SIZE, 0);
@@ -224,14 +226,14 @@ static void picture(volatile struct encoder *e, u32 w, u32 h, u32 p_picture)
     wr(VCN_H264_ENC_WIDTH, 0xa0140000u | (mbw - 1u));
     wr(VCN_UNKNOWN_184, 0);
     /* a stripe of intra blocks that moves on with each picture */
-    wr(VCN_H264_ENC_REFRESH, e->refresh[0] && e->refresh[2]
-                                 ? (e->refresh[0] & 3u) | ((e->refresh[1] & 0x1ffu) << 2) |
-                                       (((e->refresh[2] - 1u) & 0x1ffu) << 11)
+    wr(VCN_H264_ENC_REFRESH, e->refresh.mode && e->refresh.size
+                                 ? (e->refresh.mode & 3u) | ((e->refresh.offset & 0x1ffu) << 2) |
+                                       (((e->refresh.size - 1u) & 0x1ffu) << 11)
                                  : 0u);
     if (input_is_rgb(e)) {
         color_begin(e);
         wr(VCN_ACTIVITY_CTRL, 0x20f84215u | (((mbh - 1u) & 3u) << 15));
-        wr(VCN_ACTIVITY_RULE, e->quality[0] ? ACTIVITY_RULE(0) : 0u);
+        wr(VCN_ACTIVITY_RULE, e->quality.by_activity ? ACTIVITY_RULE(0) : 0u);
         wr(VCN_ACTIVITY_SIZE, (mbh << 21) | (mbw << 12) | 0x111u);
     }
     SET(clear_b);
@@ -295,7 +297,7 @@ static int start_slice(u32 mbw, u32 qp, u32 blocks)
 
 static int acceptable(volatile struct encoder *e, u32 limit)
 {
-    u32 w = e->init[1], h = e->init[2];
+    u32 w = e->init.width, h = e->init.height;
 
     return w >= 128u && h >= 16u && w <= 4096u && h <= 4096u && !((w | h) & 15u) &&
            encoder_accepts(e, limit);
@@ -319,11 +321,11 @@ static int end_slice(u32 blocks)
 
 int h264_encode(volatile struct encoder *e, u32 vmid, u32 qp, struct encoder_result *r)
 {
-    u32 w = e->init[1], h = e->init[2], p_picture = e->picture[0] == PICTURE_P, mbw = w >> 4,
-        mbh = h >> 4;
+    u32 w = e->init.width, h = e->init.height, p_picture = e->picture.type == PICTURE_P,
+        mbw = w >> 4, mbh = h >> 4;
     u32 blocks = mbw * mbh, position, start, i, rgb = (u32)input_is_rgb(e), loaded, ahead, count,
         older, busy = rgb ? BUSY_FETCH | BUSY_EFC : BUSY_FETCH, first = 0, end = 0;
-    u32 per_slice = e->slices[0] == 0u && e->slices[1] >= 4u ? e->slices[1] : blocks,
+    u32 per_slice = e->slices.mode == 0u && e->slices.blocks >= 4u ? e->slices.blocks : blocks,
         limit = encoder_limit(e);
     u32 apart = p_picture && rd(UVD_VERSION) == VERSION_PS5;
     int ok;
@@ -336,21 +338,22 @@ int h264_encode(volatile struct encoder *e, u32 vmid, u32 qp, struct encoder_res
         per_slice = blocks;
     start_qp_map(e);
     encoder_begin(CODEC_H264 | CODEC_ENCODE, p_picture ? ~(CLOCKS | CLOCKS_SEARCH) : ~CLOCKS,
-                  e->misc[1] ? 0x80u : 0u);
+                  e->h264.misc.cabac ? 0x80u : 0u);
     encoder_surfaces(e, p_picture, limit);
     picture(e, w, h, p_picture);
 
     ok = wait_idle(MDM_ENC_PIPE_BUSY, BUSY_ANY) & wait_idle(VCN_MEM_BUSY, 2u);
     position = ((mbh - 1u) << 9) | (mbw - 1u);
     /* with ACTIVITY_ON the engine changes the QP by itself */
-    wr(VCN_ACTIVITY_CTRL, (rgb ? 0x20184215u : 0x184215u) | (e->quality[0] ? ACTIVITY_ON : 0u) |
+    wr(VCN_ACTIVITY_CTRL, (rgb ? 0x20184215u : 0x184215u) |
+                              (e->quality.by_activity ? ACTIVITY_ON : 0u) |
                               (((mbh - 1u) & 3u) << 15));
     if (rgb)
         ok &= wait_idle(VCN_EFC_BUSY, ~0u);
     table(VCN_SURFACE_ENC_PADDING,
-          ((e->init[4] & 15u) << 22) | ((e->init[3] >> 3 & 1u) << 18) | position);
-    table(VCN_SURFACE_ENC_SIZE,
-          (rgb ? 0x4a00000u : 0xa00000u) | (rgb && e->output[2] ? 0x1000000u : 0u) | position);
+          ((e->init.padding_y & 15u) << 22) | ((e->init.padding_x >> 3 & 1u) << 18) | position);
+    table(VCN_SURFACE_ENC_SIZE, (rgb ? 0x4a00000u : 0xa00000u) |
+                                    (rgb && e->output.location ? 0x1000000u : 0u) | position);
     if (rgb) {
         input_layout(e);
         table(VCN_SURFACE_UNKNOWN(0x25), 0);

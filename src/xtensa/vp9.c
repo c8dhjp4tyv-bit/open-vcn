@@ -79,6 +79,9 @@ enum {
     M_HP = 19
 };
 
+/* Word offsets in rvcn_dec_message_dynamic_dpb_t. */
+enum { STORE_PITCH = 1, STORE_HEIGHT = 2, STORE_LUMA_SIZE = 3, STORE_CHROMA_SIZE = 6 };
+
 /* Offsets in the context buffer. */
 #define CTX_BYTES    0x900u  /* default tables, then four contexts */
 #define CTX_MAP_A    0x2d00u /* segment numbers */
@@ -835,11 +838,11 @@ int vp9_decode(void)
     f.tile_cols = msg8(TILE_COLS);
     f.tile_rows = msg8(TILE_ROWS);
     f.deep = msg8(DEPTH_Y) != 0u;
-    f.stride = job.store[1];
-    f.height = job.store[2];
-    f.size = job.store[3] + job.store[6];
-    if (f.stride > 16384u || f.height > 16384u || job.store[3] > 0x0a000000u ||
-        job.store[6] > 0x05000000u)
+    f.stride = job.store[STORE_PITCH];
+    f.height = job.store[STORE_HEIGHT];
+    f.size = job.store[STORE_LUMA_SIZE] + job.store[STORE_CHROMA_SIZE];
+    if (f.stride > 16384u || f.height > 16384u || job.store[STORE_LUMA_SIZE] > 0x0a000000u ||
+        job.store[STORE_CHROMA_SIZE] > 0x05000000u)
         return 0;
     f.luma = f.stride * f.height;
     if (f.deep) /* 12 bits per sample are used */
