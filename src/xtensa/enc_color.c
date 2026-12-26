@@ -35,12 +35,12 @@ static void load_matrix(const u32 *m, u32 first)
         indirect(0x4a85u + i, m[i]);
 }
 
-int input_is_rgb(volatile struct encoder *e) { return e->input[6] >= PACKING_RGB; }
+int input_is_rgb(volatile struct encoder *e) { return e->input.packing >= PACKING_RGB; }
 
 /* Buffers that the unit shares with the encoder start at `line`. */
 void color_buffers(volatile struct encoder *e, u32 line)
 {
-    u32 hevc = e->init[0] == STANDARD_HEVC, index = hevc ? VCN_LINE_E(2) : VCN_LINE_G(0), i;
+    u32 hevc = e->init.standard == STANDARD_HEVC, index = hevc ? VCN_LINE_E(2) : VCN_LINE_G(0), i;
     u32 size = hevc ? 0x2a86u : 0xc86u, step = hevc ? 0x550u : 0x190u;
 
     wr(VCN_LINE_B(9), hevc ? 0x810080u : 0x810000u | line);
@@ -70,16 +70,16 @@ void color_begin(volatile struct encoder *e)
         { 0x78e, 0x1800080 }, { 0x78f, 0x800180 },  { 0x790, 0x1800080 }, { 0x791, 0x800180 },
         { 0x7a4, 0x1000040 }, { 0x7a5, 0x1000180 },
     };
-    u32 hevc = e->init[0] == STANDARD_HEVC, deep = e->input[5], ten = e->output[3],
+    u32 hevc = e->init.standard == STANDARD_HEVC, deep = e->input.depth, ten = e->output.depth,
         round = deep && !ten;
-    u32 beside = e->output[2] == 0u, i;
+    u32 beside = e->output.location == 0u, i;
 
-    wr(VCN_EFC_CTRL, (hevc ? 0x80012041u : 0xa0012040u) |
-                         (hevc && !e->deblock[6] ? 0x20000000u : 0u) | (beside ? 0x300u : 0x900u) |
-                         (deep ? 0x10u : 0u) | (ten ? 0x1000000u : 0u));
+    wr(VCN_EFC_CTRL,
+       (hevc ? 0x80012041u : 0xa0012040u) | (hevc && !e->hevc.deblock.no_sao ? 0x20000000u : 0u) |
+           (beside ? 0x300u : 0x900u) | (deep ? 0x10u : 0u) | (ten ? 0x1000000u : 0u));
     SET(curves);
     load_matrix(identity, 1);
-    load_matrix(matrices[(e->output[0] ? 2u : 0u) | (e->output[1] ? 1u : 0u)], 0);
+    load_matrix(matrices[(e->output.volume ? 2u : 0u) | (e->output.range ? 1u : 0u)], 0);
     wr(VCN_UNKNOWN_7A3, 0);
     wr(VCN_EFC_ROUND_7A0, 0x80000000u);
     wr(VCN_EFC_ROUND_7A0, round ? 0x40000412u : 0x40000400u);
