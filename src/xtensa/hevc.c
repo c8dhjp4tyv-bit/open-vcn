@@ -224,9 +224,9 @@ struct header {
 };
 
 /* Reference picture lists: indices into the picture table of the message. */
-static volatile u32 list[2][16];
-static volatile u32 list_len[2];
-static volatile u32 weight[2][16][2];
+static u32 list[2][16];
+static u32 list_len[2];
+static u32 weight[2][16][2];
 
 static int sign8(u32 v) { return (int)(v << 24) >> 24; }
 static u32 pack9(u32 y, u32 cb, u32 cr)
@@ -235,7 +235,7 @@ static u32 pack9(u32 y, u32 cb, u32 cr)
 }
 
 /* RefPicListTemp0 and 1 (8.3.4): the three sets, repeated until full. */
-static u32 candidates(u32 l, volatile u32 *out)
+static u32 candidates(u32 l, u32 *out)
 {
     u32 n = 0, k, i, from;
 
@@ -251,7 +251,7 @@ static u32 candidates(u32 l, volatile u32 *out)
 
 static int build_lists(u32 lists, u32 modification)
 {
-    static volatile u32 temp[2][16];
+    static u32 temp[2][16];
     u32 l, i, k, total = 0;
 
     for (l = 0; l < lists; l++) {
@@ -559,7 +559,7 @@ static u32 slots_from(u32 n)
 static u32 slot_count(void) { return slots_from(msg8(DPB_M1) + 1u); }
 
 /* Tile borders in blocks: col_at[i] is the first column of tile column i. */
-static volatile u32 col_at[21], row_at[23], tile_cols, tile_rows;
+static u32 col_at[21], row_at[23], tile_cols, tile_rows;
 
 static u32 msg16(u32 n) { return msg8(n) | (msg8(n + 1u) << 8); }
 

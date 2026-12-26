@@ -162,7 +162,7 @@ static void begin_picture(void)
 
 /* What the picture is.  A field is a picture of half the height. */
 enum { FRAME = 0, TOP = 1, BOTTOM = 2 };
-static volatile struct {
+static struct {
     u32 part, mbaff, mbs;
 } pic;
 
@@ -173,13 +173,13 @@ struct ref {
     int key;
     u32 slot, lt, missing, used;
 };
-static volatile struct ref refs[16];
-static volatile u32 slice_tag;
-static volatile u32 nrefs;
-static volatile u32 last_slot;   /* highest picture number in use */
-static volatile u32 list[2][33]; /* index into refs, bits 8 and 9: TOP or BOTTOM */
-static volatile u32 list_count[2];
-static volatile u32 list_len[2];
+static struct ref refs[16];
+static u32 slice_tag;
+static u32 nrefs;
+static u32 last_slot;   /* highest picture number in use */
+static u32 list[2][33]; /* index into refs, bits 8 and 9: TOP or BOTTOM */
+static u32 list_count[2];
+static u32 list_len[2];
 
 /* The store has room for up to 17 pictures, but an application may number them higher
  * (FFmpeg goes up to 17).  A number without a place of its own gets a free one.  The places are
@@ -243,7 +243,7 @@ static void load_refs(u32 max_fn)
     nrefs = 0;
     last_slot = job.avc[AVC_CUR_SLOT];
     for (i = 0; i < 16u; i++) {
-        volatile struct ref *r = &refs[nrefs];
+        struct ref *r = &refs[nrefs];
 
         id = avc8(AVC_SLOTS + i);
         /* A frame that a gap in frame_num stands for was never decoded, but
@@ -280,7 +280,7 @@ static void load_refs(u32 max_fn)
 /* Sort key order: smaller first.  Long-term pictures always come last. */
 static int sorts_before(u32 a, u32 b, u32 mode, int cur)
 {
-    const volatile struct ref *x = &refs[a], *y = &refs[b];
+    const struct ref *x = &refs[a], *y = &refs[b];
     int fx, fy;
 
     if (x->lt != y->lt)
@@ -423,11 +423,11 @@ static void modify_list(u32 l, u32 max_fn)
     }
 }
 
-static const volatile struct ref *entry(u32 l, u32 i) { return &refs[list[l][i] & 255u]; }
+static const struct ref *entry(u32 l, u32 i) { return &refs[list[l][i] & 255u]; }
 /* Which slots hold two fields that were decoded one by one.  Kept in the
  * session buffer, after the word that is cleared for a new session. */
 #define FIELD_SLOTS 4u
-static volatile u32 field_slots;
+static u32 field_slots;
 
 static void load_field_slots(void)
 {
@@ -450,7 +450,7 @@ static void save_field_slots(void)
 /* Direct blocks take the motion of the first picture in list 1.  It is stored
  * in groups of 4 rows, and the bottom field comes behind the top field.  The
  * picture can be a frame when we decode a field, and the other way round. */
-static volatile struct {
+static struct {
     u32 group, at, next, source, kind;
 } motion;
 
@@ -468,7 +468,7 @@ static u32 bottom_start(void)
 
 static void find_motion(u32 first, u32 mx, u32 my, u32 mbw, u32 bottom_mb, int poc)
 {
-    const volatile struct ref *r = &refs[list[1][0] & 255u];
+    const struct ref *r = &refs[list[1][0] & 255u];
     u32 part = list[1][0] >> 8, fields = (field_slots >> r->slot) & 1u, row = my, start = 0, at;
 
     if (pic.part && r->slot == job.avc[AVC_CUR_SLOT])
@@ -522,7 +522,7 @@ static u32 entry_word(u32 l, u32 i)
 static u32 poc_word(u32 poc) { return ((poc + 1u) & 0x7fffffffu) | 0x80000000u; }
 
 /* Prediction weights: value pairs in the order the engine table wants. */
-static volatile u32 weight[2][32][2];
+static u32 weight[2][32][2];
 
 static u32 pack9(u32 y, u32 u, u32 v)
 {

@@ -70,7 +70,7 @@ static void place(u32 r, u32 limit_r, u32 start, u32 count)
     wr(limit_r, lines(count));
 }
 
-static void line_buffers(volatile struct encoder *e, const struct shape *s)
+static void line_buffers(struct encoder *e, const struct shape *s)
 {
     static const struct setting fixed_a[] = {
         { VCN_LINE_B(7), 0x810000 },
@@ -171,7 +171,7 @@ static void motion_search(const struct shape *s)
     wr(VCN_SEARCH_LIMIT_DATA, MERGE); /* the rest of the value has to be the same as in 0x692 */
 }
 
-static void picture(volatile struct encoder *e, const struct shape *s)
+static void picture(struct encoder *e, const struct shape *s)
 {
     static const struct setting modes[] = {
         { VCN_BUFFER_MAP_703, 0x333220 },
@@ -437,7 +437,7 @@ static void load_reference(const struct shape *s, struct window *v)
 }
 
 /* What the engine suggests to add to the QP, for the blocks under way. */
-static volatile int extra_qp[4];
+static int extra_qp[4];
 
 static int read_activity(const struct shape *s, u32 n)
 {
@@ -493,7 +493,7 @@ static void prepare_search(const struct shape *s, u32 n)
  * few bits, and nowhere after a key picture and in every 16th. */
 static u32 careful[64][2];
 
-static void plan_merge(volatile struct encoder *e, const struct shape *s)
+static void plan_merge(struct encoder *e, const struct shape *s)
 {
     u32 all = e->since_full == 0u, y;
 
@@ -517,7 +517,7 @@ static void plan_merge(volatile struct encoder *e, const struct shape *s)
 }
 
 /* The bits of block n - 1 are written, those of n not yet begun. */
-static void note_bits(volatile struct encoder *e, const struct shape *s, u32 n)
+static void note_bits(struct encoder *e, const struct shape *s, u32 n)
 {
     static u32 before;
     u32 bits = rd(VCN_WRITER_TOTAL), x = (n - 1u) % s->cols, y = (n - 1u) / s->cols;
@@ -613,7 +613,7 @@ static void start_bits(const struct shape *s, u32 n)
     wr(VCN_BITS_START, output_word(s, n) | (ends_slice(s, n) ? 0x40000u : 0u));
 }
 
-static void header_gap(volatile struct encoder *e, u32 what, u32 first, int qp_delta)
+static void header_gap(struct encoder *e, u32 what, u32 first, int qp_delta)
 {
     enum {
         FIRST_SLICE = 0x10001,
@@ -654,7 +654,7 @@ static void start_slice(const struct shape *s, u32 n)
 }
 
 /* The header of the slice that begins with block n.  The slice before is complete. */
-static int slice_header(volatile struct encoder *e, const struct shape *s, u32 n)
+static int slice_header(struct encoder *e, const struct shape *s, u32 n)
 {
     if (n) {
         fill_byte();
@@ -702,7 +702,7 @@ static int start_stages(const struct shape *s, struct window *v)
 }
 
 /* All stages move on by one block: n + 1 is searched, n gets its modes, n - 1 is written. */
-static int step_stages(volatile struct encoder *e, const struct shape *s, struct window *v, u32 n)
+static int step_stages(struct encoder *e, const struct shape *s, struct window *v, u32 n)
 {
     u32 ahead = s->p ? n + 1u : n; /* the block that enters */
     int ok = 1;
@@ -745,7 +745,7 @@ static int step_stages(volatile struct encoder *e, const struct shape *s, struct
 }
 
 /* The last block of a P picture: nothing more to search, so everything goes at once. */
-static int last_step(volatile struct encoder *e, const struct shape *s, u32 n)
+static int last_step(struct encoder *e, const struct shape *s, u32 n)
 {
     int ok = 1;
 
@@ -765,7 +765,7 @@ static int last_step(volatile struct encoder *e, const struct shape *s, u32 n)
     return ok;
 }
 
-static int encode_blocks(volatile struct encoder *e, const struct shape *s)
+static int encode_blocks(struct encoder *e, const struct shape *s)
 {
     struct window v = { 0, 0, 0 };
     u32 n, last = s->blocks - 1u;
@@ -792,7 +792,7 @@ static int encode_blocks(volatile struct encoder *e, const struct shape *s)
      SUVD_SIT_HEVC_ENC | SUVD_SITE | SUVD_EFC)
 #define CLOCKS_SEARCH (SUVD_SMP | SUVD_IME | SUVD_IME_HEVC)
 
-int hevc_encode(volatile struct encoder *e, u32 qp, struct encoder_result *r)
+int hevc_encode(struct encoder *e, u32 qp, struct encoder_result *r)
 {
     struct shape s;
     u32 limit = encoder_limit(e);
