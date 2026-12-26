@@ -205,7 +205,7 @@ static void picture(volatile struct encoder *e, const struct shape *s)
         { VCN_UNKNOWN_4A3, 0 },        { VCN_SEARCH_LIMIT_INDEX, 0 }, { VCN_SEARCH_LIMIT_DATA, 0 },
         { VCN_UNKNOWN_552, 0 },
     };
-    u32 size = (s->h << 16) | s->w, no_filter = e->deblock[1] != 0u;
+    u32 size = (s->h << 16) | s->w, no_filter = e->hevc.deblock.off != 0u;
 
     wr(VCN_ACTIVITY_SIZE, (s->rows << 21) | (s->cols << 12) | (s->activity ? 0x111u : 0u));
     if (!s->ten)
@@ -218,23 +218,24 @@ static void picture(volatile struct encoder *e, const struct shape *s)
     wr(VCN_RESIDUAL_SIZE, 0x80000000u | size);
     wr(VCN_RESIDUAL_FORMAT,
        (s->ten ? 0x22u : 0u) | (s->amp ? 0x200u : 0u)); /* bits above 8: luma, chroma */
-    wr(VCN_INTRA_MODE, HEVC_INTRA_CTB(6) | (e->misc[2] ? HEVC_INTRA_SMOOTHING : 0u) |
-                           (e->misc[3] ? INTRA_CONSTRAINED : 0u));
+    wr(VCN_INTRA_MODE, HEVC_INTRA_CTB(6) | (e->hevc.misc.smoothing ? HEVC_INTRA_SMOOTHING : 0u) |
+                           (e->hevc.misc.constrained_intra ? INTRA_CONSTRAINED : 0u));
     wr(VCN_RESIDUAL_SLICE, s->p ? 0x50010042u : 0x50010044u);
     wr(VCN_UNKNOWN_49C, s->slots << 16);
     wr(VCN_WRITER_SIZE, size);
     wr(VCN_HEVC_ENC_SPS, (s->ten ? 0x2400122u : 0x2400100u) | (s->amp ? 0x80000u : 0u));
     wr(VCN_UNKNOWN_6C9, 0x803033u);
-    wr(VCN_HEVC_ENC_PPS, e->misc[7] ? 0x1cu : 0x18u);
+    wr(VCN_HEVC_ENC_PPS, e->hevc.misc.qp_per_block ? 0x1cu : 0x18u);
     wr(VCN_ENC_SLICE_TYPE, (s->p ? 0x14001u : 0x14002u) | (s->sao ? 12u : 0u));
     wr(VCN_UNKNOWN_6C6, 1);
     wr(VCN_WRITER_MODE, 0x380u);
     wr(VCN_DEBLOCK_BLOCKS, 0x200000u | DEBLOCK_LOG2_TBS(4u) | DEBLOCK_LOG2_CTB(2u) |
                                DEBLOCK_ROWS(s->rows) | DEBLOCK_COLS(s->cols));
-    wr(VCN_HEVC_DEBLOCK, (e->deblock[0] ? DEBLOCK_ACROSS_SLICES : 0u) |
-                             (no_filter ? DEBLOCK_OFF : 0u) | DEBLOCK_TC(e->deblock[3]) |
-                             DEBLOCK_BETA(e->deblock[2]) | DEBLOCK_CR_OFFSET(e->deblock[5]) |
-                             DEBLOCK_CB_OFFSET(e->deblock[4]));
+    wr(VCN_HEVC_DEBLOCK, (e->hevc.deblock.across_slices ? DEBLOCK_ACROSS_SLICES : 0u) |
+                             (no_filter ? DEBLOCK_OFF : 0u) | DEBLOCK_TC(e->hevc.deblock.tc) |
+                             DEBLOCK_BETA(e->hevc.deblock.beta) |
+                             DEBLOCK_CR_OFFSET(e->hevc.deblock.cr_offset) |
+                             DEBLOCK_CB_OFFSET(e->hevc.deblock.cb_offset));
     wr(VCN_DEBLOCK_SLICE, 0);
     wr(VCN_DEBLOCK_MODE, (no_filter ? 0x10u : 0u) | (s->sao ? 0u : 0x20u));
     set_filter_size(s->w >> 3, s->h >> 2);
@@ -623,7 +624,7 @@ static void header_gap(volatile struct encoder *e, u32 what, u32 first, int qp_d
         ADDRESS = 0x10006,
         DEPENDENT = 0x10007
     };
-    u32 blocks = (e->init[1] >> 6) * ((e->init[2] + 63u) >> 6), bits = 0;
+    u32 blocks = (e->init.width >> 6) * ((e->init.height + 63u) >> 6), bits = 0;
 
     if (what == FIRST_SLICE)
         push(first ? 0u : 1u, 1);
@@ -637,9 +638,9 @@ static void header_gap(volatile struct encoder *e, u32 what, u32 first, int qp_d
     if (what == QP_DELTA)
         push_ue(qp_delta > 0 ? 2u * (u32)qp_delta - 1u : 2u * (u32)-qp_delta);
     if (what == SAO) /* luma, chroma */
-        push(e->deblock[6] ? 0u : 3u, 2);
-    if (what == ACROSS && !(e->deblock[1] && e->deblock[6]))
-        push(e->deblock[0] ? 1u : 0u, 1);
+        push(e->hevc.deblock.no_sao ? 0u : 3u, 2);
+    if (what == ACROSS && !(e->hevc.deblock.off && e->hevc.deblock.no_sao))
+        push(e->hevc.deblock.across_slices ? 1u : 0u, 1);
 }
 
 #define BUSY_COLOURS (BUSY_RD_CUR | BUSY_EFC)
@@ -776,34 +777,35 @@ int hevc_encode(volatile struct encoder *e, u32 qp, struct encoder_result *r)
     u32 limit = encoder_limit(e);
     int ok;
 
-    s.w = e->init[1];
-    s.h = e->init[2];
-    s.seen_w = s.w - e->init[3];
-    s.seen_h = s.h - e->init[4];
+    s.w = e->init.width;
+    s.h = e->init.height;
+    s.seen_w = s.w - e->init.padding_x;
+    s.seen_h = s.h - e->init.padding_y;
     s.cols = s.w >> 6;
     s.rows = (s.h + 63u) >> 6;
     s.blocks = s.cols * s.rows;
-    s.p = e->picture[0] == PICTURE_P;
-    s.sao = !e->deblock[6];
+    s.p = e->picture.type == PICTURE_P;
+    s.sao = !e->hevc.deblock.no_sao;
     s.slots = s.sao ? 5u : 4u;
     s.qp = qp;
-    s.ten = e->output[3];
-    s.amp = e->misc[1] == 0u;
+    s.ten = e->output.depth;
+    s.amp = e->hevc.misc.no_amp == 0u;
     /* A 4K picture takes 25 ms on the PS5 with it and 9 ms without. */
     s.thorough = e->preset >= 2u || (e->preset == 1u && s.w * s.h <= 2560u * 1472u);
-    s.steps = (e->misc[5] ? 0u : 0x100u) | (e->misc[6] ? 0u : 0x200u);
+    s.steps = (e->hevc.misc.half_pel ? 0u : 0x100u) | (e->hevc.misc.quarter_pel ? 0u : 0x200u);
     s.v22 = (u32)encoder_is_22();
-    s.per_slice = e->slices[0] == 0u && e->slices[1] ? e->slices[1] : s.blocks;
+    s.per_slice = e->slices.mode == 0u && e->slices.blocks ? e->slices.blocks : s.blocks;
     s.rgb = (u32)input_is_rgb(e);
-    s.activity = e->quality[0] && e->misc[7]; /* the stream must allow a QP for each block */
+    s.activity = e->quality.by_activity &&
+                 e->hevc.misc.qp_per_block; /* the stream must allow a QP for each block */
     /* The PS5 stops at pictures two blocks wide. */
     if (s.w < 192u || s.h < 128u || s.w > 4096u || s.h > 4096u || (s.w & 63u) || (s.h & 15u) ||
-        e->misc[0] || e->misc[4] || e->init[3] > 62u || e->init[4] > 14u ||
-        !encoder_accepts(e, limit))
+        e->hevc.misc.log2_min_cb || e->hevc.misc.cabac_init || e->init.padding_x > 62u ||
+        e->init.padding_y > 14u || !encoder_accepts(e, limit))
         return 0;
-    s.refresh = e->refresh[0] <= 2u && e->refresh[2] ? e->refresh[0] : 0u;
-    s.from = e->refresh[1] & 0xffffu;
-    s.to = s.from + (e->refresh[2] & 0xffffu);
+    s.refresh = e->refresh.mode <= 2u && e->refresh.size ? e->refresh.mode : 0u;
+    s.from = e->refresh.offset & 0xffffu;
+    s.to = s.from + (e->refresh.size & 0xffffu);
     plan_merge(e, &s);
     start_qp_map(e);
     encoder_begin(CODEC_HEVC | CODEC_ENCODE, s.p ? ~(CLOCKS | CLOCKS_SEARCH) : ~CLOCKS,
