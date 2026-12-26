@@ -12,17 +12,17 @@ void buffers(const struct setting *s, u32 count);
 #define SET(list) set_all(list, sizeof(list) / sizeof(list[0]))
 #define BUFFERS(list) buffers(list, sizeof(list) / sizeof(list[0]))
 
-/* Busy bits of the encoder's units. */
+/* What to wait for in MDM_ENC_PIPE_BUSY. */
 #define BUSY_ANY        0x1fff003fu
-#define BUSY_FETCH      0x180u      /* 0x80 source, 0x100 reference */
-#define BUSY_WRITER     0x38u
-#define BUSY_PIPE       0x3du
+#define BUSY_FETCH      (BUSY_RD_CUR | BUSY_RD_REF)
+#define BUSY_WRITER     (BUSY_SDB | BUSY_ENT | BUSY_ENT_HEADER)
+#define BUSY_PIPE       (BUSY_IME | BUSY_SIT | BUSY_WRITER)
 #define ACTIVITY_ON  0x6000000u /* in R=0x19d: measure how busy each block is */
 #define ACTIVITY_RULE(ten) ((ten) ? 0xf917020cu : 0xfa97020cu) /* in R=0x19e (?) */
 
 extern const u32 qp_weights[52];
 int encoder_is_22(void);
-void encoder_begin(u32 codec, u32 clocks, u32 entropy);
+void encoder_begin(u32 codec, u32 suvd_gate, u32 entropy);
 void encoder_surfaces(volatile struct encoder *e, u32 p_picture, u32 limit);
 void input_layout(volatile struct encoder *e);
 void encoder_input(volatile struct encoder *e, u32 convert);

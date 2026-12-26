@@ -6,16 +6,20 @@
 void clocks_ready(void)
 {
     wr(UVD_CGC_CTRL, 0);
-    (void)wait_set(UVD_CGC_STATUS, 0x80000000u);
-    wr(UVD_CGC_CTRL, 1);
+    (void)wait_set(UVD_CGC_STATUS, CGC_ALL_DEC_ACTIVE);
+    wr(UVD_CGC_CTRL, CGC_DYN_CLOCK_MODE);
 }
 
 /* Each request bit is answered by one or more status bits further up. */
 void soft_reset(u32 units)
 {
     static const u32 answers[][2] = {
-        { 0x2, 0x40000 }, { 0x100, 0x400000 }, { 0x800, 0x1800000 }, { 0x1000, 0x2000000 },
-        { 0x8000, 0x4000000 }, { 0x20000, 0xb0000000 },
+        { SOFT_RESET_LBSI, SOFT_RESET_LBSI_DONE },
+        { SOFT_RESET_MPC, SOFT_RESET_MPC_DONE },
+        { SOFT_RESET_MPRD, SOFT_RESET_MPRD_DONE },
+        { SOFT_RESET_IDCT, SOFT_RESET_IDCT_DONE },
+        { SOFT_RESET_MIF, SOFT_RESET_MIF_DONE },
+        { SOFT_RESET_SUVD, SOFT_RESET_SUVD_DONE },
     };
     u32 n, done = 0;
 
@@ -24,7 +28,7 @@ void soft_reset(u32 units)
     wr(UVD_SOFT_RESET, units);
     for (n = 0; n < 1000u && (rd(UVD_SOFT_RESET) & done) != done; n++)
         ;
-    if (units & 0x8102u)                /* these use memory */
+    if (units & (SOFT_RESET_MIF | SOFT_RESET_MPC | SOFT_RESET_LBSI))                /* these use memory */
         (void)memory_idle();
     wr(UVD_SOFT_RESET, rd(UVD_SOFT_RESET) & ~(units | 0xffffu));
     for (n = 0; n < 64u; n++)
@@ -34,7 +38,7 @@ void soft_reset(u32 units)
 void reset_units(void)
 {
     wr(VCN_UNKNOWN_33A, 0x000fff3fu);
-    soft_reset(0x20100u);
+    soft_reset(SOFT_RESET_MPC | SOFT_RESET_SUVD);
     wr(VCN_UNKNOWN_2CE, 0x1515u);
     wr(VCN_UNKNOWN_33A, 0);
     /* parser, prediction, transform and deblocking units */
@@ -45,10 +49,8 @@ void reset_units(void)
     wr(VCN_MV_CTRL, 0x8040000u);
 }
 
-/* The memory clients check addresses against the range of their surface, in
- * 256-byte blocks: register r is the first, r + 1 the last block, and "high"
- * has bits 40..55 of both. */
-struct client { u32 r, high; };
+/* The memory clients check addresses against the range of their surface. */
+struct client { u32 range, high; };
 
 static void allow_range(const struct client *c, u32 count, u32 lo, u32 hi, u32 size)
 {
@@ -56,38 +58,40 @@ static void allow_range(const struct client *c, u32 count, u32 lo, u32 hi, u32 s
 
     high |= (high + (last < first)) << 16;
     for (; count; count--, c++) {
-        ctx_wr(c->r, first);
-        ctx_wr(c->r + 1u, last);
+        ctx_wr(c->range, first);
+        ctx_wr(c->range + 1u, last);
         ctx_wr(c->high, high);
     }
 }
 
 void setup_ranges(void)
 {
-    static const struct client target[] = { { 0x12c, 0x2a }, { 0x13a, 0x1f } };
-    static const struct client dpb[] = { { 0x12a, 0x28 }, { 0x14c, 0x30 }, { 0x132, 0x29 }, { 0x148, 0x2e },
-                                         { 0x152, 0x33 }, { 0x122, 0x24 }, { 0x14a, 0x2f }, { 0x12e, 0x1e } };
-    static const struct client motion[] = { { 0x13c, 0x20 } };
+    static const struct client target[] = { { ixVCN_RANGE(6), ixVCN_RANGE_HIGH(12) }, { ixVCN_RANGE(13), ixVCN_RANGE_HIGH(1) } };
+    static const struct client dpb[] = { { ixVCN_RANGE(5), ixVCN_RANGE_HIGH(10) }, { ixVCN_RANGE(22), ixVCN_RANGE_HIGH(18) }, { ixVCN_RANGE(9), ixVCN_RANGE_HIGH(11) }, { ixVCN_RANGE(20), ixVCN_RANGE_HIGH(16) },
+                                         { ixVCN_RANGE(25), ixVCN_RANGE_HIGH(21) }, { ixVCN_RANGE(1), ixVCN_RANGE_HIGH(6) }, { ixVCN_RANGE(21), ixVCN_RANGE_HIGH(17) }, { ixVCN_RANGE(7), ixVCN_RANGE_HIGH(0) } };
+    static const struct client motion[] = { { ixVCN_RANGE(14), ixVCN_RANGE_HIGH(2) } };
 
-    ctx_wr(0x11fu, 0x100378u);          /* ? */
+    ctx_wr(ixVCN_UNKNOWN(0x11f), 0x100378u);          /* ? */
     allow_range(target, 2, job.target.lo, job.target.hi, job.target_size);
     allow_range(dpb, 8, job.dpb.lo, job.dpb.hi, job.dpb_size);
     /* Which clients are checked.  Vulkan gives no buffer for motion data when
      * the session has only key pictures; a buffer that is too small ends here. */
     if (job.ctx_size >> 8)
         allow_range(motion, 1, job.ctx.lo, job.ctx.hi, job.ctx_size);
-    ctx_wr(0x15cu, job.ctx_size >> 8 ? 0x11837au : 0x11817au);
+    ctx_wr(ixVCN_RANGE_ENABLE, job.ctx_size >> 8 ? 0x11837au : 0x11817au);
     /* One VMID per client.  The two low digits of 0x99 are the VCPU's own
      * uncached windows, which stay on VMID 0. */
-    ctx_wr(0x99u, job.vmid * 0x111100u);
-    ctx_wr(0x9au, job.vmid * 0x1111111u);
-    ctx_wr(0x162u, job.vmid * 0x111111u);
+    ctx_wr(ixUVD_LMI_VMID_INTERNAL, job.vmid * 0x111100u);
+    ctx_wr(ixUVD_LMI_VMID_INTERNAL2, job.vmid * 0x1111111u);
+    ctx_wr(ixUVD_LMI_VMID_INTERNAL3, job.vmid * 0x111111u);
 }
 
 void setup_memory(u32 codec)
 {
     u32 i;
     static const u32 arbiter[] = { 0x020425eeu, 0x062291acu, 0x2303996au };
+    const u32 lmi = LMI_WRITE_CLEAN_TIMER(0x40u) | LMI_WRITE_CLEAN_TIMER_EN | LMI_REQ_MODE | LMI_MASK_MC_URGENT |
+                    LMI_DATA_COHERENCY_EN | LMI_VCPU_DATA_COHERENCY_EN | 0x1d0000u;
 
     wr(VCN_UNKNOWN_21E, 0x1000000u);             /* ? */
     wr(VCN_UNKNOWN_2B4, 0xf0000000u);            /* ? */
@@ -95,21 +99,21 @@ void setup_memory(u32 codec)
         wr(VCN_BUFFER_INDEX, i);
         wr(VCN_BUFFER_DATA, arbiter[i]);         /* ? */
     }
-    wr(UVD_LMI_CTRL, 0x3d3340u);
+    wr(UVD_LMI_CTRL, lmi);
     wr(VCN_UNKNOWN_589, 0);
-    wr(UVD_VCPU_CNTL, 0x0ff80200u);            /* VCPU_CNTL as the driver left it */
-    wr(UVD_MPC_SET_MUXA0, 0x1c6144u);              /* MPC_SET_MUXA0 */
-    wr(UVD_MPC_SET_ALU, 1);                      /* MPC_SET_ALU */
-    ctx_wr(0x70u, 8u);
-    ctx_wr(0x79u, 0x1000000u);          /* ? */
-    ctx_wr(0x70u, 0);
+    wr(UVD_VCPU_CNTL, VCPU_PRB_TIMEOUT_VAL(255u) | VCPU_SUVD_EN | VCPU_CLK_EN);    /* as the driver left it */
+    wr(UVD_MPC_SET_MUXA0, 0x1c6144u);
+    wr(UVD_MPC_SET_ALU, 1);
+    ctx_wr(ixVCN_UNKNOWN(0x70), 8u);
+    ctx_wr(ixVCN_UNKNOWN(0x79), 0x1000000u);          /* ? */
+    ctx_wr(ixVCN_UNKNOWN(0x70), 0);
     wr(VCN_UNKNOWN_21D, 0x20009u);
     wr(UVD_TOP_CTRL, codec);
-    ctx_wr(0x98u, 0x800u);
+    ctx_wr(ixVCN_UNKNOWN(0x98), 0x800u);
     wr(VCN_UNKNOWN_587, 0);
-    wr(UVD_LMI_CTRL, 0x3d7340u);          /* drop cached translations */
-    wr(UVD_LMI_CTRL, 0x3d3340u);
-    wr(UVD_LMI_PERFMON_CTRL, 1);                      /* LMI_PERFMON_CTRL */
+    wr(UVD_LMI_CTRL, lmi | LMI_CRC_RESET);
+    wr(UVD_LMI_CTRL, lmi);
+    wr(UVD_LMI_PERFMON_CTRL, 1);
 }
 
 /* Base addresses: the high half is in the register before the low half. */
@@ -169,13 +173,13 @@ void end_picture(void)
 {
     clocks_ready();
     (void)memory_idle();                /* a reset would drop pending writes */
-    soft_reset(2u);
+    soft_reset(SOFT_RESET_LBSI);
     clear_events();
     /* Stop the reader too.  It would go on with an old address when VCN is
      * powered up the next time, and that memory may be gone by then. */
     reset_units();
-    soft_reset(0x9800u);
-    ctx_wr(0x15cu, 0);                  /* range checks off */
+    soft_reset(SOFT_RESET_MPRD | SOFT_RESET_IDCT | SOFT_RESET_MIF);
+    ctx_wr(ixVCN_RANGE_ENABLE, 0);                  /* range checks off */
     wr(UVD_JOB_DONE, 1);
 }
 
@@ -195,9 +199,9 @@ int memory_idle(void)
 {
     u32 n;
 
-    wr(UVD_CTX_INDEX, 0xa5u);
+    wr(UVD_CTX_INDEX, ixVCN_LMI_IDLE);
     for (n = 0; n < 200000u; n++) {
-        if ((rd(UVD_LMI_STATUS) & 1u) && (rd(UVD_CTX_DATA) & 0x4cf0000u) == 0x4cf0000u)
+        if ((rd(UVD_LMI_STATUS) & LMI_READ_CLEAN) && (rd(UVD_CTX_DATA) & LMI_ALL_IDLE) == LMI_ALL_IDLE)
             return 1;
     }
     return 0;
@@ -219,18 +223,20 @@ int units_idle(void)
 
 void begin_common(u32 codec, u32 suvd_gate)
 {
-    wr(UVD_CGC_GATE, 0x13f186u);
+    wr(UVD_CGC_GATE, CGC_GATE_UDEC | CGC_GATE_MPEG2 | CGC_GATE_IDCT | CGC_GATE_MPRD |
+                     CGC_GATE_UDEC_RE | CGC_GATE_UDEC_CM | CGC_GATE_UDEC_IT |
+                     CGC_GATE_UDEC_DB | CGC_GATE_UDEC_MP | CGC_GATE_WCB | CGC_GATE_MMSCH);
     wr(UVD_SUVD_CGC_GATE, suvd_gate);
-    wr(UVD_LCM_CGC_CNTRL, 0xa0f80000u);
+    wr(UVD_LCM_CGC_CNTRL, LCM_CGC_ON_DELAY(10u) | LCM_CGC_OFF_DELAY(15u) | LCM_CGC_FORCE_ON);
     wr(VCN_UNKNOWN_350, 0xfu);
     reset_units();
-    soft_reset(0x8000u);
-    soft_reset(0x1800u);
-    soft_reset(0x100u);
-    ctx_wr(0x80u, 0);
-    soft_reset(2u);
-    wr(UVD_CGC_CTRL, 1);
-    wr(VCN_EVENT_ACK, 0x1000000u);             /* a damaged picture can leave its end event behind */
+    soft_reset(SOFT_RESET_MIF);
+    soft_reset(SOFT_RESET_MPRD | SOFT_RESET_IDCT);
+    soft_reset(SOFT_RESET_MPC);
+    ctx_wr(ixVCN_UNKNOWN(0x80), 0);
+    soft_reset(SOFT_RESET_LBSI);
+    wr(UVD_CGC_CTRL, CGC_DYN_CLOCK_MODE);
+    wr(VCN_EVENT_ACK, EVENT_SLICE_DONE);             /* a damaged picture can leave its end event behind */
     setup_ranges();
     setup_memory(codec);
     setup_bitstream();
@@ -284,8 +290,8 @@ void setup_surfaces(void)
     for (i = 0; i < 2u; i++)
         wr(address_config[i], simple);
     wr(VCN_ADDR_CONFIG_977, config);
-    table(4, simple);
-    table(14, simple);
+    table(VCN_SURFACE_ADDR_CONFIG4, simple);
+    table(VCN_SURFACE_ADDR_CONFIG14, simple);
     for (i = 0; i < sizeof(unused_entries) / 4u; i++)
         table(unused_entries[i], 0);
 
@@ -302,10 +308,10 @@ void setup_surfaces(void)
     wr(VCN_UNKNOWN_973, 2);                      /* ? from here on */
     wr(VCN_UNKNOWN_974, 2);
     wr(VCN_SOURCE_LAYOUT, 0x1080050u);
-    table(2, 0x3fff3fffu);
-    table(18, 0x00ff00ffu);
-    table(19, 0x1c0du);
-    table(7, 0x380du);
+    table(VCN_SURFACE_UNKNOWN(2), 0x3fff3fffu);
+    table(VCN_SURFACE_UNKNOWN(18), 0x00ff00ffu);
+    table(VCN_SURFACE_UNKNOWN(19), 0x1c0du);
+    table(VCN_SURFACE_SAMPLE_FORMAT, 0x380du);
 }
 
 /* Picture size for the deblocking unit, width in units of 8 and height of 4.
@@ -332,9 +338,9 @@ static void setup_vcn22(void)
         wr(VCN_BUFFER_INDEX, buffers[i][0]);
         wr(VCN_BUFFER_DATA, buffers[i][1]);
     }
-    table(0x2c, 0x185805u);
-    table(0x2d, job.height);
-    table(0x2e, job.width);
+    table(VCN_SURFACE_UNKNOWN(0x2c), 0x185805u);
+    table(VCN_SURFACE_HEIGHT, job.height);
+    table(VCN_SURFACE_WIDTH, job.width);
 }
 
 /* Switch on the units behind the parser. */

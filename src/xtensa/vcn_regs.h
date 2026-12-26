@@ -14,25 +14,103 @@
 #ifndef VCN_REGS_H
 #define VCN_REGS_H
 
+#define BIT(n)                           (1u << (n))
+
 /* Clocks, power and reset. */
 #define UVD_CTX_INDEX                    0x1e8u
 #define UVD_CTX_DATA                     0x1e9u
 #define UVD_CGC_GATE                     0x1eau
+#define CGC_GATE_SYS                     BIT(0)
+#define CGC_GATE_UDEC                    BIT(1)
+#define CGC_GATE_MPEG2                   BIT(2)
+#define CGC_GATE_REGS                    BIT(3)
+#define CGC_GATE_RBC                     BIT(4)
+#define CGC_GATE_LMI_MC                  BIT(5)
+#define CGC_GATE_LMI_UMC                 BIT(6)
+#define CGC_GATE_IDCT                    BIT(7)
+#define CGC_GATE_MPRD                    BIT(8)
+#define CGC_GATE_MPC                     BIT(9)
+#define CGC_GATE_LBSI                    BIT(10)
+#define CGC_GATE_LRBBM                   BIT(11)
+#define CGC_GATE_UDEC_RE                 BIT(12)
+#define CGC_GATE_UDEC_CM                 BIT(13)
+#define CGC_GATE_UDEC_IT                 BIT(14)
+#define CGC_GATE_UDEC_DB                 BIT(15)
+#define CGC_GATE_UDEC_MP                 BIT(16)
+#define CGC_GATE_WCB                     BIT(17)
+#define CGC_GATE_VCPU                    BIT(18)
+#define CGC_GATE_SCPU                    BIT(19)
+#define CGC_GATE_MMSCH                   BIT(20)
 #define UVD_CGC_STATUS                   0x1ebu
+#define CGC_ALL_DEC_ACTIVE               BIT(31)
 #define UVD_CGC_CTRL                     0x1ecu
+#define CGC_DYN_CLOCK_MODE               BIT(0)
+#define CGC_CLK_GATE_DLY_TIMER(n)        ((n) << 2)
+#define CGC_CLK_OFF_DELAY(n)             ((n) << 6)
 #define UVD_SOFT_RESET                   0x260u
+#define SOFT_RESET_LBSI                  BIT(1)
+#define SOFT_RESET_UDEC                  BIT(4)
+#define SOFT_RESET_MPC                   BIT(8)
+#define SOFT_RESET_EFC                   BIT(9)
+#define SOFT_RESET_MPRD                  BIT(11)
+#define SOFT_RESET_IDCT                  BIT(12)
+#define SOFT_RESET_MIF                   BIT(15)
+#define SOFT_RESET_LCM                   BIT(16)
+#define SOFT_RESET_SUVD                  BIT(17)
+#define SOFT_RESET_LBSI_DONE             BIT(18)
+#define SOFT_RESET_MPC_DONE              BIT(22)
+#define SOFT_RESET_MPRD_DONE             (BIT(23) | BIT(24))
+#define SOFT_RESET_IDCT_DONE             BIT(25)
+#define SOFT_RESET_MIF_DONE              BIT(26)
+#define SOFT_RESET_SUVD_DONE             (BIT(28) | BIT(29) | BIT(31))
 #define UVD_LCM_CGC_CNTRL                0x2e3u    /* listed for VCN 2.5 */
+#define LCM_CGC_FORCE_OFF                BIT(18)
+#define LCM_CGC_FORCE_ON                 BIT(19)
+#define LCM_CGC_OFF_DELAY(n)             ((n) << 20)
+#define LCM_CGC_ON_DELAY(n)              ((n) << 28)
 #define UVD_SUVD_CGC_GATE                0x5a4u
+#define SUVD_SRE                         BIT(0)
+#define SUVD_SIT                         BIT(1)
+#define SUVD_SMP                         BIT(2)
+#define SUVD_SCM                         BIT(3)
+#define SUVD_SDB                         BIT(4)
+#define SUVD_SRE_H264                    BIT(5)
+#define SUVD_SRE_HEVC                    BIT(6)
+#define SUVD_SIT_H264                    BIT(7)
+#define SUVD_SIT_HEVC                    BIT(8)
+#define SUVD_SCM_H264                    BIT(9)
+#define SUVD_SCM_HEVC                    BIT(10)
+#define SUVD_SDB_H264                    BIT(11)
+#define SUVD_SDB_HEVC                    BIT(12)
+#define SUVD_SCLR                        BIT(13)
+#define SUVD_UVD_SC                      BIT(14)
+#define SUVD_ENT                         BIT(15)
+#define SUVD_IME                         BIT(16)
+#define SUVD_SIT_HEVC_DEC                BIT(17)
+#define SUVD_SIT_HEVC_ENC                BIT(18)
+#define SUVD_SITE                        BIT(19)
+#define SUVD_SRE_VP9                     BIT(20)
+#define SUVD_SCM_VP9                     BIT(21)
+#define SUVD_SIT_VP9_DEC                 BIT(22)
+#define SUVD_SDB_VP9                     BIT(23)
+#define SUVD_IME_HEVC                    BIT(24)
+#define SUVD_EFC                         BIT(25)
+#define SUVD_ALL                         0x1ffffffu    /* all but EFC */
 #define UVD_SUVD_CGC_CTRL                0x5a6u
 #define VCN_POWER_FENCE                  0x5bdu    /* cuts off blocks without power (?) */
 #define UVD_PGFSM_CONFIG                 0xc080u    /* 2 bits for each block: 1 on, 2 off */
 #define UVD_PGFSM_STATUS                 0xc081u    /* 0 on, 2 off */
 #define UVD_POWER_STATUS                 0xc084u
+#define POWER_STATUS_PG_EN               BIT(8)
 #define UVD_SCRATCH9                     0xc09du
 #define UVD_GFX10_ADDR_CONFIG            0xc0cau
 
 /* Processor, rings and the driver. */
 #define UVD_TOP_CTRL                     0x207u    /* codec */
+#define CODEC_VP9                        9u
+#define CODEC_H264                       0xbu
+#define CODEC_HEVC                       0xcu
+#define CODEC_ENCODE                     0x10u
 #define UVD_LMI_VCPU_CACHE_VMIDS_MULTI   0x222u
 #define UVD_GPCOM_SYS_CMD                0x23fu
 #define UVD_GPCOM_SYS_DATA0              0x240u
@@ -40,16 +118,25 @@
 #define UVD_VCPU_NONCACHE_OFFSET1        0x256u
 #define UVD_VCPU_NONCACHE_SIZE1          0x257u
 #define UVD_VCPU_CNTL                    0x258u
+#define VCPU_CLK_EN                      BIT(9)
+#define VCPU_SUVD_EN                     BIT(19)
+#define VCPU_PRB_TIMEOUT_VAL(n)          ((n) << 20)
 #define UVD_CXW_WR                       0x25fu
+#define CXW_WR_STAT                      BIT(31)
 #define UVD_LMI_RBC_RB_VMID              0x263u
 #define UVD_RBC_RB_RPTR                  0x264u
 #define UVD_RBC_RB_WPTR                  0x265u
 #define UVD_RBC_RB_CNTL                  0x269u
 #define UVD_JOB_DONE                     0x26eu
 #define UVD_STATUS                       0x26fu
+#define STATUS_READY                     2u
+#define STATUS_DECODE                    0x24u        /* bit 2 tells the driver that we are busy */
+#define STATUS_ENCODE                    0x44u
 #define UVD_ENGINE_CNTL                  0x586u
 #define UVD_LMI_VCPU_CACHE3_64BIT_BAR_LOW 0x5b2u    /* high is the next one; next window + 2 */
 #define UVD_VERSION                      0x5c9u    /* major << 16, minor */
+#define VERSION_2_2                      0x20002u
+#define VERSION_PS5                      0x2001bu
 #define UVD_RB_BASE_LO2                  0x5e1u
 #define UVD_RB_BASE_HI2                  0x5e2u
 #define UVD_RB_SIZE2                     0x5e3u
@@ -67,7 +154,16 @@
 
 /* Memory interface. */
 #define UVD_LMI_CTRL                     0x226u
+#define LMI_WRITE_CLEAN_TIMER(n)         (n)
+#define LMI_WRITE_CLEAN_TIMER_EN         BIT(8)
+#define LMI_REQ_MODE                     BIT(9)
+#define LMI_MASK_MC_URGENT               BIT(12)
+#define LMI_DATA_COHERENCY_EN            BIT(13)
+#define LMI_CRC_RESET                    BIT(14)
+#define LMI_VCPU_DATA_COHERENCY_EN       BIT(21)
 #define UVD_LMI_STATUS                   0x227u
+#define LMI_READ_CLEAN                   BIT(0)
+#define LMI_UMC_WRITE_CLEAN              BIT(5)
 #define UVD_LMI_PERFMON_CTRL             0x22au
 #define UVD_MPC_PITCH                    0x238u
 #define UVD_MPC_SET_MUXA0                0x239u
@@ -102,7 +198,21 @@
 #define MDM_DMA_CMD                      0x5c0u
 #define MDM_DMA_STATUS                   0x5c1u
 #define MDM_DMA_CTL                      0x5c2u
+#define MDM_BYPASS                       BIT(0)
+#define MDM_FOUR_CMD                     BIT(1)
+#define MDM_ENCODE_MODE                  BIT(2)
+#define MDM_VP9_DEC_MODE                 BIT(3)
 #define MDM_ENC_PIPE_BUSY                0x5c3u
+#define BUSY_IME                         BIT(0)
+#define BUSY_SMP                         BIT(1)
+#define BUSY_SIT                         BIT(2)
+#define BUSY_SDB                         BIT(3)
+#define BUSY_ENT                         BIT(4)
+#define BUSY_ENT_HEADER                  BIT(5)
+#define BUSY_RD_CUR                      BIT(7)
+#define BUSY_RD_REF                      BIT(8)
+#define BUSY_EFC                         BIT(12)
+#define BUSY_MIF_RD_CUR                  BIT(16)
 
 /* Surfaces. */
 #define VCN_TARGET_PITCH                 0x292u    /* uv << 17, y */
@@ -154,6 +264,7 @@
 
 /* Events. */
 #define VCN_EVENT_ENABLE                 0x5a1u
+#define EVENT_SLICE_DONE                 BIT(24)
 #define VCN_EVENT_STATUS                 0x5a2u
 #define VCN_EVENT_ACK                    0x5a3u
 
@@ -195,6 +306,7 @@
 #define VCN_PARSER_STATUS                0x403u
 #define VCN_READER_CTRL                  0x405u
 #define VCN_READER_STATUS                0x406u
+#define READER_READY                     0x3fc00000u
 #define VCN_PARSER_DONE                  0x407u
 #define VCN_PARSER_PENDING               0x409u
 #define VCN_H264_PICTURE                 0x40cu    /* width in blocks << 8, CABAC */
@@ -239,6 +351,9 @@
 #define VCN_INTER_MODE                   0x4cau
 #define VCN_INTER_BLOCKS                 0x4cbu
 #define VCN_REF_TABLE                    0x4cdu
+#define REF_TABLE_WEIGHTS                0x41u
+#define REF_TABLE_POCS                   0x43u
+#define REF_TABLE_OFFSETS                0x45u
 #define VCN_REF_TABLE_INDEX              0x4ceu
 #define VCN_REF_TABLE_DATA               0x4cfu
 #define VCN_CUR_POC0                     0x4d0u    /* of the frame or the top field */
@@ -331,6 +446,9 @@
 #define VCN_STREAM_LIMIT                 0x2c0u
 #define VCN_STREAM_POSITION              0x2d2u
 #define VCN_WRITER_CMD                   0x6c0u
+#define WRITER_PUSH                      1u
+#define WRITER_CLOSE                     2u
+#define WRITER_FILL                      5u
 #define VCN_WRITER_MODE                  0x6c1u
 #define VCN_WRITER_BITS                  0x6c2u
 #define VCN_WRITER_DATA                  0x6c3u
@@ -392,6 +510,33 @@
 #define VCN_LINE_H_SIZE(n)               (0x4cu + (n))
 #define VCN_LINE_I(n)                    (0x50u + (n))
 #define VCN_LINE_I_SIZE(n)               (0x58u + (n))
+
+/* Numbers for VCN_SURFACE_INDEX. */
+#define VCN_SURFACE_ADDR_CONFIG4         4u
+#define VCN_SURFACE_SAMPLE_FORMAT        7u
+#define VCN_SURFACE_ADDR_CONFIG14        14u
+#define VCN_SURFACE_ENC_PADDING          0x15u
+#define VCN_SURFACE_ENC_SIZE             0x16u
+#define VCN_SURFACE_INPUT_ORDER          0x18u
+#define VCN_SURFACE_EFC_UNITS            0x22u
+#define VCN_SURFACE_HEIGHT               0x2du
+#define VCN_SURFACE_WIDTH                0x2eu
+#define VCN_SURFACE_UNKNOWN(n)           (n)
+
+/*
+ * Numbers for UVD_CTX_INDEX, "ix" as in the kernel.  Each memory client can only
+ * reach blocks of 256 bytes in a range of its own.
+ */
+#define ixUVD_LMI_VMID_INTERNAL          0x99u
+#define ixUVD_LMI_VMID_INTERNAL2         0x9au
+#define ixUVD_LMI_VMID_INTERNAL3         0x162u
+#define ixVCN_ENC_VMID                   0x1b0u
+#define ixVCN_LMI_IDLE                   0xa5u
+#define LMI_ALL_IDLE                     0x4cf0000u
+#define ixVCN_RANGE(n)                   (0x120u + 2u * (n))     /* first block, last block */
+#define ixVCN_RANGE_HIGH(n)              (0x1eu + (n))           /* bits 40 to 55 of both, in another order */
+#define ixVCN_RANGE_ENABLE               0x15cu
+#define ixVCN_UNKNOWN(n)                 (n)
 
 /* Written with the same values each time.  What they do is unknown. */
 #define VCN_UNKNOWN_182                  0x182u

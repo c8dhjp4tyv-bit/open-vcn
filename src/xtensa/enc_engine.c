@@ -38,13 +38,19 @@ int encoder_is_22(void)
     return version == VERSION_2_2 || version == VERSION_PS5;
 }
 
+/* The old decoder units, which the encoder does not need. */
+#define UNUSED (CGC_GATE_SYS | CGC_GATE_UDEC | CGC_GATE_MPEG2 | CGC_GATE_IDCT | \
+                CGC_GATE_MPRD | CGC_GATE_MPC | CGC_GATE_LBSI | CGC_GATE_UDEC_RE | \
+                CGC_GATE_UDEC_CM | CGC_GATE_UDEC_IT | CGC_GATE_UDEC_DB | CGC_GATE_UDEC_MP | \
+                CGC_GATE_WCB | CGC_GATE_SCPU)
+
 static void field(u32 r, u32 mask, u32 value)
 {
     wr(r, (rd(r) & ~mask) | value);
 }
 
-/* Clocks and units.  R=0x2e3 bits 18 and 19 pick the slow or the fast clock (?). */
-void encoder_begin(u32 codec, u32 clocks, u32 kind)
+/* Clocks and units. */
+void encoder_begin(u32 codec, u32 suvd_gate, u32 kind)
 {
     static const struct setting surfaces[] = {
         { VCN_SOURCE_LUMA_OFFSET, 0 },
@@ -62,8 +68,8 @@ void encoder_begin(u32 codec, u32 clocks, u32 kind)
 
     u32 unit = codec & 15u;
 
-    wr(UVD_LMI_CTRL, rd(UVD_LMI_CTRL) & ~0x2000u);
-    ctx_wr(0x190u, 0x37087u);
+    wr(UVD_LMI_CTRL, rd(UVD_LMI_CTRL) & ~LMI_DATA_COHERENCY_EN);
+    ctx_wr(ixVCN_UNKNOWN(0x190), 0x37087u);
     wr(VCN_UNKNOWN_3BA, 3);
     wr(VCN_UNKNOWN_2CE, 0x5555u);
     buffer(VCN_BUFFER_CREDITS(5), 0x33cb1c13u);             /* ? */
@@ -71,24 +77,24 @@ void encoder_begin(u32 codec, u32 clocks, u32 kind)
     wr(UVD_TOP_CTRL, codec);
 
     wr(UVD_CGC_CTRL, 0);
-    field(UVD_LCM_CGC_CNTRL, 0xc0000u, 0x80000u);
-    (void)wait_set(UVD_CGC_STATUS, 0x80000000u);
-    ctx_wr(0xc3u, 0x3feu);
-    wr(UVD_CGC_CTRL, 1);
-    field(UVD_LCM_CGC_CNTRL, 0xc0000u, 0x40000u);
-    wr(UVD_CGC_GATE, 0xffebf787u);
-    wr(UVD_SUVD_CGC_GATE, clocks);
-    wr(UVD_CGC_CTRL, 0x18du);
+    field(UVD_LCM_CGC_CNTRL, LCM_CGC_FORCE_OFF | LCM_CGC_FORCE_ON, LCM_CGC_FORCE_ON);
+    (void)wait_set(UVD_CGC_STATUS, CGC_ALL_DEC_ACTIVE);
+    ctx_wr(ixVCN_UNKNOWN(0xc3), 0x3feu);
+    wr(UVD_CGC_CTRL, CGC_DYN_CLOCK_MODE);
+    field(UVD_LCM_CGC_CNTRL, LCM_CGC_FORCE_OFF | LCM_CGC_FORCE_ON, LCM_CGC_FORCE_OFF);
+    wr(UVD_CGC_GATE, 0xffe00000u | UNUSED);
+    wr(UVD_SUVD_CGC_GATE, suvd_gate);
+    wr(UVD_CGC_CTRL, CGC_CLK_GATE_DLY_TIMER(3u) | CGC_CLK_OFF_DELAY(6u) | CGC_DYN_CLOCK_MODE);
     wr(UVD_SUVD_CGC_CTRL, 0);
-    field(UVD_LCM_CGC_CNTRL, 0xc0000u, 0x80000u);
+    field(UVD_LCM_CGC_CNTRL, LCM_CGC_FORCE_OFF | LCM_CGC_FORCE_ON, LCM_CGC_FORCE_ON);
     wr(VCN_UNKNOWN_350, 0xfu);
-    wr(UVD_CGC_CTRL, 0x18cu);
+    wr(UVD_CGC_CTRL, CGC_CLK_GATE_DLY_TIMER(3u) | CGC_CLK_OFF_DELAY(6u));
     (void)memory_idle();
     reset_units();
     (void)memory_idle();
-    soft_reset(0x8000u);
+    soft_reset(SOFT_RESET_MIF);
     wr(VCN_UNKNOWN_3BA, 3);
-    ctx_wr(0x190u, 0x37087u);
+    ctx_wr(ixVCN_UNKNOWN(0x190), 0x37087u);
     wr(VCN_SEARCH_CTRL, codec);
     wr(VCN_INTER_CTRL, 0x40400u | unit);
     wr(VCN_RESIDUAL_CTRL, 0x1e1000u | unit);
@@ -96,12 +102,12 @@ void encoder_begin(u32 codec, u32 clocks, u32 kind)
     wr(VCN_ENTROPY_CTRL, codec << 1);
     wr(VCN_UNKNOWN_6D2, 0);
     wr(VCN_MV_CTRL, 0x40100u | unit);
-    wr(UVD_LCM_CGC_CNTRL, 0x80000u);
-    wr(UVD_CGC_CTRL, 0x18du);
+    wr(UVD_LCM_CGC_CNTRL, LCM_CGC_FORCE_ON);
+    wr(UVD_CGC_CTRL, CGC_CLK_GATE_DLY_TIMER(3u) | CGC_CLK_OFF_DELAY(6u) | CGC_DYN_CLOCK_MODE);
     SET(surfaces);
     BUFFERS(windows);
     wr(VCN_UNKNOWN_343, 0);
-    wr(MDM_DMA_CTL, 6);
+    wr(MDM_DMA_CTL, MDM_ENCODE_MODE | MDM_FOUR_CMD);
 }
 
 static void finish(void)
@@ -109,21 +115,21 @@ static void finish(void)
     /* HEVC decoding uses the same unit.  It cannot reset the encoder's part, which has
      * no clock then, and would hang at its first block. */
     (void)memory_idle();
-    soft_reset(0x20000u);
+    soft_reset(SOFT_RESET_SUVD);
     wr(VCN_UNKNOWN_218, 0);
     wr(VCN_STREAM_LIMIT, 0);
-    wr(UVD_CGC_CTRL, 0x18cu);
-    field(UVD_LCM_CGC_CNTRL, 0xc0000u, 0x80000u);
-    (void)wait_set(UVD_CGC_STATUS, 0x80000000u);
-    ctx_wr(0xc3u, 0x33feu);
-    wr(UVD_CGC_CTRL, 0x18du);
-    field(UVD_LCM_CGC_CNTRL, 0xc0000u, 0x80000u);
-    wr(UVD_CGC_CTRL, 1);
-    wr(UVD_CGC_GATE, 0xbf787u);
-    wr(UVD_SUVD_CGC_GATE, 0xdffffffu);
-    field(UVD_LCM_CGC_CNTRL, 0xc0000u, 0x40000u);
+    wr(UVD_CGC_CTRL, CGC_CLK_GATE_DLY_TIMER(3u) | CGC_CLK_OFF_DELAY(6u));
+    field(UVD_LCM_CGC_CNTRL, LCM_CGC_FORCE_OFF | LCM_CGC_FORCE_ON, LCM_CGC_FORCE_ON);
+    (void)wait_set(UVD_CGC_STATUS, CGC_ALL_DEC_ACTIVE);
+    ctx_wr(ixVCN_UNKNOWN(0xc3), 0x33feu);
+    wr(UVD_CGC_CTRL, CGC_CLK_GATE_DLY_TIMER(3u) | CGC_CLK_OFF_DELAY(6u) | CGC_DYN_CLOCK_MODE);
+    field(UVD_LCM_CGC_CNTRL, LCM_CGC_FORCE_OFF | LCM_CGC_FORCE_ON, LCM_CGC_FORCE_ON);
+    wr(UVD_CGC_CTRL, CGC_DYN_CLOCK_MODE);
+    wr(UVD_CGC_GATE, UNUSED);
+    wr(UVD_SUVD_CGC_GATE, 0xc000000u | SUVD_ALL);
+    field(UVD_LCM_CGC_CNTRL, LCM_CGC_FORCE_OFF | LCM_CGC_FORCE_ON, LCM_CGC_FORCE_OFF);
     wr(VCN_UNKNOWN_350, 0x3c00u);
-    ctx_wr(0x190u, 0x37086u);
+    ctx_wr(ixVCN_UNKNOWN(0x190), 0x37086u);
     wr(VCN_UNKNOWN_3BA, 0);
 }
 
@@ -159,7 +165,7 @@ void encoder_surfaces(volatile struct encoder *e, u32 p_picture, u32 limit)
     wr(VCN_RECON_PITCH, pitches);
     if (p_picture) {
         if (e->init[0] == STANDARD_H264) {
-            table(0x14, 1);
+            table(VCN_SURFACE_UNKNOWN(0x14), 1);
             wr(VCN_UNKNOWN_35C, 0);
             wr(VCN_UNKNOWN_35D, 0);
         }
@@ -182,7 +188,7 @@ void encoder_surfaces(volatile struct encoder *e, u32 p_picture, u32 limit)
 /* Order of the colours in memory. */
 void input_layout(volatile struct encoder *e)
 {
-    table(0x18, e->input[6] >= 7u ? 0x5au : 0x52u);
+    table(VCN_SURFACE_INPUT_ORDER, e->input[6] >= 7u ? 0x5au : 0x52u);
 }
 
 /* Samples of 10 bit come in 16 bits, in the upper ones. */
@@ -195,19 +201,19 @@ void encoder_input(volatile struct encoder *e, u32 convert)
             convert += 0x20080200u;
         wr(VCN_INPUT_FORMAT, convert);
         input_layout(e);
-        table(0x25, 0x100u);
+        table(VCN_SURFACE_UNKNOWN(0x25), 0x100u);
         if (e->init[0] == STANDARD_HEVC) {
-            table(0x16, 0x4000000u | ((((e->init[1] - e->init[3] + 7u) >> 3) & 7u) << 27) | (e->output[2] ? 0x1000000u : 0u));
-            table(0x25, 0x100u);
+            table(VCN_SURFACE_ENC_SIZE, 0x4000000u | ((((e->init[1] - e->init[3] + 7u) >> 3) & 7u) << 27) | (e->output[2] ? 0x1000000u : 0u));
+            table(VCN_SURFACE_UNKNOWN(0x25), 0x100u);
             wr(VCN_UNKNOWN_3BC, 0x32u);
-            table(0x22, 0x2c2b2au);
+            table(VCN_SURFACE_EFC_UNITS, 0x2c2b2au);
             wr(VCN_UNKNOWN_796, 0x333220u);
             wr(VCN_EFC_UNITS, 0x2c2b2au);
         } else {
             u32 units = rd(UVD_VERSION) == VERSION_PS5 ? 0x2a4140u : 0x424140u;       /* one per colour */
 
             wr(VCN_UNKNOWN_3BC, 0x11u);
-            table(0x22, units);
+            table(VCN_SURFACE_EFC_UNITS, units);
             wr(VCN_EFC_UNITS, units);
             wr(VCN_UNKNOWN_796, 0x232230u);
         }
@@ -216,8 +222,8 @@ void encoder_input(volatile struct encoder *e, u32 convert)
     if (wide)
         convert += e->output[3] ? 0x20080200u : 0xa0080200u;
     wr(VCN_INPUT_FORMAT, convert);
-    table(0x18, wide ? 0x200u : 0x100u);
-    table(0x25, 0x100u);
+    table(VCN_SURFACE_INPUT_ORDER, wide ? 0x200u : 0x100u);
+    table(VCN_SURFACE_UNKNOWN(0x25), 0x100u);
 }
 
 /* The application can ask for a better or worse picture in some blocks. */
@@ -251,13 +257,13 @@ u32 block_qp(u32 qp, u32 n, int least)
 
 void encoder_timers(void)              /* ? */
 {
-    ctx_wr(0x19au, 0x3e801f4u);
-    ctx_wr(0x19bu, 0x7d005dcu);
-    ctx_wr(0x199u, 2);
-    ctx_wr(0x199u, 1);
-    ctx_wr(0x199u, 0);
-    ctx_wr(0x182u, 3);
-    ctx_wr(0x182u, 1);
+    ctx_wr(ixVCN_UNKNOWN(0x19a), 0x3e801f4u);
+    ctx_wr(ixVCN_UNKNOWN(0x19b), 0x7d005dcu);
+    ctx_wr(ixVCN_UNKNOWN(0x199), 2);
+    ctx_wr(ixVCN_UNKNOWN(0x199), 1);
+    ctx_wr(ixVCN_UNKNOWN(0x199), 0);
+    ctx_wr(ixVCN_UNKNOWN(0x182), 3);
+    ctx_wr(ixVCN_UNKNOWN(0x182), 1);
 }
 
 int wait_idle(u32 r, u32 mask)
@@ -277,7 +283,7 @@ void push(u32 value, u32 bits)
 {
     wr(VCN_WRITER_DATA, bits < 32u ? value & ((1u << bits) - 1u) : value);
     wr(VCN_WRITER_BITS, bits);
-    wr(VCN_WRITER_CMD, 1);
+    wr(VCN_WRITER_CMD, WRITER_PUSH);
     (void)rd(VCN_WRITER_CMD);
 }
 
@@ -296,7 +302,7 @@ void fill_byte(void)
 {
     wr(VCN_WRITER_DATA, 0);
     wr(VCN_WRITER_BITS, 0);
-    wr(VCN_WRITER_CMD, 5);
+    wr(VCN_WRITER_CMD, WRITER_FILL);
     (void)rd(VCN_WRITER_CMD);
 }
 
@@ -353,7 +359,7 @@ int encoder_end(struct encoder_result *r)
     ok = wait_idle(MDM_ENC_PIPE_BUSY, BUSY_WRITER);
     bits = rd(VCN_WRITER_TOTAL);
     wr(VCN_WRITER_MODE, 0);
-    wr(VCN_WRITER_CMD, 2);                      /* fill up the last memory word */
+    wr(VCN_WRITER_CMD, WRITER_CLOSE);
     ok &= wait_idle(MDM_ENC_PIPE_BUSY, BUSY_WRITER);
     total = rd(VCN_WRITER_TOTAL);
     wr(VCN_UNKNOWN_2DF, 1);
