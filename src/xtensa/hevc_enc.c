@@ -663,10 +663,9 @@ static int slice_header(volatile struct encoder *e, const struct shape *s, u32 n
     return write_header(e, header_gap, n, (int)slice_qp(s, n) - 26);
 }
 
-static int encode_blocks(volatile struct encoder *e, const struct shape *s)
+/* Fill the first stages. */
+static int start_stages(const struct shape *s, struct window *v)
 {
-    struct window v = { 0, 0, 0 };
-    u32 n, last = s->blocks - 1u;
     int ok = 1;
 
     if (s->p) {
@@ -674,8 +673,7 @@ static int encode_blocks(volatile struct encoder *e, const struct shape *s)
             ok &= wait_idle(MDM_ENC_PIPE_BUSY, BUSY_COLOURS);
             load_source(s, 1);
         }
-        load_piece(s, &v, 160);
-        wr(VCN_UNKNOWN_506, 0);
+        load_piece(s, v, 160);
     } else {
         if (s->rgb)
             ok &= wait_idle(MDM_ENC_PIPE_BUSY, BUSY_COLOURS);
@@ -684,74 +682,97 @@ static int encode_blocks(volatile struct encoder *e, const struct shape *s)
             ok &= wait_idle(MDM_ENC_PIPE_BUSY, BUSY_COLOURS);
             load_source(s, 2);
         }
-        wr(VCN_UNKNOWN_506, 0);
     }
+    wr(VCN_UNKNOWN_506, 0);
     start_slice(s, 0);
+    if (!s->p)
+        return ok;
+    ok &= read_activity(s, 0);
+    prepare_search(s, 0);
+    ok &= wait_idle(MDM_ENC_PIPE_BUSY, BUSY_SEARCH);
+    start_search(s, 0);
+    ok &= wait_idle(MDM_ENC_PIPE_BUSY, BUSY_MODES);
+    load_source(s, s->rgb ? 2u : 1u);
+    load_reference(s, v);
+    ok &= read_activity(s, 1);
+    if (starts_slice(s, 1))
+        start_slice(s, 1);
+    prepare_search(s, 1);
+    return ok;
+}
+
+/* All stages move on by one block: n + 1 is searched, n gets its modes, n - 1 is written. */
+static int step_stages(volatile struct encoder *e, const struct shape *s, struct window *v, u32 n)
+{
+    u32 ahead = s->p ? n + 1u : n; /* the block that enters */
+    int ok = 1;
+
+    if (!s->p || n)
+        ok &= read_activity(s, ahead);
+    if (n && starts_slice(s, ahead))
+        start_slice(s, ahead);
+    prepare_modes(s, n);
+    if (n)
+        prepare_output(s, n - 1u);
     if (s->p) {
-        ok &= read_activity(s, 0);
-        prepare_search(s, 0);
-        ok &= wait_idle(MDM_ENC_PIPE_BUSY, BUSY_SEARCH);
-        start_search(s, 0);
-        ok &= wait_idle(MDM_ENC_PIPE_BUSY, BUSY_MODES);
-        load_source(s, s->rgb ? 2u : 1u);
-        load_reference(s, &v);
-        ok &= read_activity(s, 1);
-        if (starts_slice(s, 1))
-            start_slice(s, 1);
-        prepare_search(s, 1);
-    }
-    for (n = 0; ok && n <= last; n++) {
-        if (s->p && n == last) { /* nothing more to search: everything in one go */
-            if (starts_slice(s, n - 1u))
-                ok &= slice_header(e, s, n - 1u);
-            ok &= wait_idle(MDM_ENC_PIPE_BUSY, BUSY_ALL);
-            note_bits(e, s, n - 1u);
-            pass_sao_state(s, n - 1u);
-            prepare_modes(s, n);
-            prepare_prediction(s, n);
-            prepare_output(s, n - 1u);
-            start_output(s, n - 1u);
-            start_bits(s, n - 1u);
-            start_modes(s, n);
-            start_prediction(s, n);
-            start_filter(s, n - 1u);
-            break;
-        }
-        if (!s->p || n)
-            ok &= read_activity(s, s->p ? n + 1u : n);
-        if (n && (s->p ? starts_slice(s, n + 1u) : starts_slice(s, n)))
-            start_slice(s, s->p ? n + 1u : n);
-        prepare_modes(s, n);
+        prepare_prediction(s, n);
         if (n)
-            prepare_output(s, n - 1u);
-        if (s->p) {
-            prepare_prediction(s, n);
-            if (n)
-                prepare_search(s, n + 1u);
-        }
-        if (n && starts_slice(s, n - 1u))
-            ok &= slice_header(e, s, n - 1u);
-        if (s->p) {
-            ok &= wait_idle(MDM_ENC_PIPE_BUSY, BUSY_SEARCH);
-            start_search(s, n + 1u);
-            start_prediction(s, n);
-        }
-        ok &= wait_idle(MDM_ENC_PIPE_BUSY, BUSY_MODES);
-        if (n) {
-            if (s->p)
-                note_bits(e, s, n - 1u);
-            pass_sao_state(s, n - 1u);
-            start_filter(s, n - 1u);
-        }
-        start_modes(s, n);
-        if (n) {
-            start_output(s, n - 1u);
-            start_bits(s, n - 1u);
-        }
-        load_source(s, n + (s->rgb ? 3u : 2u));
-        if (s->p)
-            load_reference(s, &v);
+            prepare_search(s, n + 1u);
     }
+    if (n && starts_slice(s, n - 1u))
+        ok &= slice_header(e, s, n - 1u);
+    if (s->p) {
+        ok &= wait_idle(MDM_ENC_PIPE_BUSY, BUSY_SEARCH);
+        start_search(s, n + 1u);
+        start_prediction(s, n);
+    }
+    ok &= wait_idle(MDM_ENC_PIPE_BUSY, BUSY_MODES);
+    if (n) {
+        if (s->p)
+            note_bits(e, s, n - 1u);
+        pass_sao_state(s, n - 1u);
+        start_filter(s, n - 1u);
+    }
+    start_modes(s, n);
+    if (n) {
+        start_output(s, n - 1u);
+        start_bits(s, n - 1u);
+    }
+    load_source(s, n + (s->rgb ? 3u : 2u));
+    if (s->p)
+        load_reference(s, v);
+    return ok;
+}
+
+/* The last block of a P picture: nothing more to search, so everything goes at once. */
+static int last_step(volatile struct encoder *e, const struct shape *s, u32 n)
+{
+    int ok = 1;
+
+    if (starts_slice(s, n - 1u))
+        ok &= slice_header(e, s, n - 1u);
+    ok &= wait_idle(MDM_ENC_PIPE_BUSY, BUSY_ALL);
+    note_bits(e, s, n - 1u);
+    pass_sao_state(s, n - 1u);
+    prepare_modes(s, n);
+    prepare_prediction(s, n);
+    prepare_output(s, n - 1u);
+    start_output(s, n - 1u);
+    start_bits(s, n - 1u);
+    start_modes(s, n);
+    start_prediction(s, n);
+    start_filter(s, n - 1u);
+    return ok;
+}
+
+static int encode_blocks(volatile struct encoder *e, const struct shape *s)
+{
+    struct window v = { 0, 0, 0 };
+    u32 n, last = s->blocks - 1u;
+    int ok = start_stages(s, &v);
+
+    for (n = 0; ok && n <= last; n++)
+        ok = s->p && n == last ? last_step(e, s, n) : step_stages(e, s, &v, n);
     ok &= wait_idle(MDM_ENC_PIPE_BUSY, BUSY_ALL);
     if (!ok)
         return 0;

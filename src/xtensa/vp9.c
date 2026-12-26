@@ -530,18 +530,12 @@ static u32 frame_mode(u32 last, u32 have_map)
     return v | VP9_FRAME_SIGN_BIAS(bias);
 }
 
-static void setup_picture(const struct frame *f, u32 last, u32 odd, u32 odd_map, u32 have_map)
+/* Size, quantizer and the header for the parser. */
+static void setup_header(const struct frame *f, u32 last, u32 have_map)
 {
-    u32 w = job.width, h = job.height, cur = msg8(CUR_SLOT), depth = f->deep ? 2u : 0u;
-    u32 w8 = (w + 7u) >> 3, h4 = ((h + 7u) >> 3) << 1, inter = flags() & F_INTER, bias = 0, i;
-    u32 row = (f->cols * 64u + 255u) & ~255u, prev = flags() & F_PREV_MVS, span;
+    u32 w = job.width, h = job.height, depth = f->deep ? 2u : 0u, inter = flags() & F_INTER;
+    u32 w8 = (w + 7u) >> 3, h4 = ((h + 7u) >> 3) << 1;
 
-    setup_line_buffers(f->cols);
-    wr(VCN_SAMPLE_FORMAT_3AA, f->deep ? 0x8320bu : 0x300bu);
-    wr(VCN_SAMPLE_FORMAT_39F, f->deep ? 0x8320bu : 0x300bu);
-    wr(VCN_DPB_LUMA_OFFSET, cur * f->size);
-    wr(VCN_DPB_CHROMA_OFFSET, cur * f->size + f->luma);
-    wr(VCN_DPB_PITCH, (((f->stride >> 1) - 1u) << 16) | (f->stride - 1u));
     setup_filter();
     wr(VCN_PARSER_SIZE, (h4 << 18) | (w8 << 3));
     wr(VCN_VP9_FRAME, frame_mode(last, have_map));
@@ -557,24 +551,35 @@ static void setup_picture(const struct frame *f, u32 last, u32 odd, u32 odd_map,
     set_filter_size(w8, h4);
     wr(VCN_DEBLOCK_BLOCKS,
        DEBLOCK_LOG2_TBS(3u) | DEBLOCK_LOG2_CTB(2u) | DEBLOCK_ROWS(f->rows) | DEBLOCK_COLS(f->cols));
-    setup_tiles(f);
+}
+
+static void setup_inter(u32 inter, u32 prev)
+{
+    u32 bias = 0, i;
+
     for (i = 0; i < 3u; i++)
         bias |= (msg8(SIGN_BIAS + i) & 1u) << i;
     wr(VCN_REF_SIZE_INDEX, 0);
     wr(VCN_REF_SIZE_DATA, 4u | (inter ? 1u : 0u) | ((flags() & F_HIGH_PRECISION) ? 0x10u : 0u) |
                               (prev ? 0x20u : 0u) | (inter ? bias << 9 : 0u));
     wr(VCN_SAMPLE_FORMAT_3A9, 0x5423u);
-    if (!intra())
-        setup_references(f);
+}
 
+/* The probabilities of the saved context, the differences from the header, segments. */
+static void load_tables(void)
+{
     copy_table(T_OLD, CTX_BYTES * (1u + context()), 0);
     set_base(VCN_BASE_CTX_5F5, job.scaling.lo, job.scaling.hi);
     copy_table(T_NEW, 0, 0);
     if (flags() & F_SEGMENTS)
         copy_table(T_SEGMENTS, P_SEGMENTS, 0);
-    wr(VCN_LINE_B(5), 0x4000288u);
+}
 
-    span = (((f->cols + 7u) >> 3 << 24) - 0x10000u) | 0x7ffu;
+/* Segment numbers and motion are needed again for the next frame: two buffers take turns. */
+static void setup_stores(const struct frame *f, u32 odd, u32 odd_map, u32 span)
+{
+    u32 row = (f->cols * 64u + 255u) & ~255u;
+
     if (flags() & F_SEGMENTS) {
         wr(VCN_CTX_READ_OFFSET1, odd_map ? CTX_MAP_B : CTX_MAP_A);  /* read */
         wr(VCN_CTX_WRITE_OFFSET1, odd_map ? CTX_MAP_A : CTX_MAP_B); /* write */
@@ -587,6 +592,29 @@ static void setup_picture(const struct frame *f, u32 last, u32 odd, u32 odd_map,
     wr(VCN_MOTION_WRITE_ROW, row - 1u);
     wr(VCN_MOTION_READ_OFFSET, odd ? CTX_MOTION_B : CTX_MOTION_A);
     wr(VCN_MOTION_READ_ROW, (row >> 3) - 1u);
+}
+
+static void setup_picture(const struct frame *f, u32 last, u32 odd, u32 odd_map, u32 have_map)
+{
+    u32 cur = msg8(CUR_SLOT), inter = flags() & F_INTER, prev = flags() & F_PREV_MVS;
+    u32 span = (((f->cols + 7u) >> 3 << 24) - 0x10000u) | 0x7ffu;
+
+    setup_line_buffers(f->cols);
+    wr(VCN_SAMPLE_FORMAT_3AA, f->deep ? 0x8320bu : 0x300bu);
+    wr(VCN_SAMPLE_FORMAT_39F, f->deep ? 0x8320bu : 0x300bu);
+    wr(VCN_DPB_LUMA_OFFSET, cur * f->size);
+    wr(VCN_DPB_CHROMA_OFFSET, cur * f->size + f->luma);
+    wr(VCN_DPB_PITCH, (((f->stride >> 1) - 1u) << 16) | (f->stride - 1u));
+    setup_header(f, last, have_map);
+    setup_tiles(f);
+    setup_inter(inter, prev);
+    if (!intra())
+        setup_references(f);
+
+    load_tables();
+    wr(VCN_LINE_B(5), 0x4000288u);
+    setup_stores(f, odd, odd_map, span);
+
     wr(VCN_SAMPLE_FORMAT_3A9, f->deep ? 0x2680823u : 0x2600823u);
     wr(VCN_SAMPLE_FORMAT_3AB, f->deep ? 0x2580422u : 0x2500422u);
     wr(MDM_DMA_CTL, MDM_VP9_DEC_MODE);
@@ -826,77 +854,108 @@ static int replace_picture(struct frame *f, u32 last, u32 odd, u32 odd_map)
     return run_engine(f, last, odd, odd_map, 0);
 }
 
-int vp9_decode(void)
+/* Sizes of the picture and of the store.  Returns 0 when they do not fit. */
+static int find_frame(struct frame *f)
 {
-    u32 s, last, frames, maps, i, size, form, have_map, ok;
-    struct frame f;
+    u32 i;
 
-    if (!layout_supported(SEPARATE_STORE) || !supported())
-        return 0;
-    f.cols = (job.width + 63u) >> 6;
-    f.rows = (job.height + 63u) >> 6;
-    f.tile_cols = msg8(TILE_COLS);
-    f.tile_rows = msg8(TILE_ROWS);
-    f.deep = msg8(DEPTH_Y) != 0u;
-    f.stride = job.store[STORE_PITCH];
-    f.height = job.store[STORE_HEIGHT];
-    f.size = job.store[STORE_LUMA_SIZE] + job.store[STORE_CHROMA_SIZE];
-    if (f.stride > 16384u || f.height > 16384u || job.store[STORE_LUMA_SIZE] > 0x0a000000u ||
+    f->cols = (job.width + 63u) >> 6;
+    f->rows = (job.height + 63u) >> 6;
+    f->tile_cols = msg8(TILE_COLS);
+    f->tile_rows = msg8(TILE_ROWS);
+    f->deep = msg8(DEPTH_Y) != 0u;
+    f->stride = job.store[STORE_PITCH];
+    f->height = job.store[STORE_HEIGHT];
+    f->size = job.store[STORE_LUMA_SIZE] + job.store[STORE_CHROMA_SIZE];
+    if (f->stride > 16384u || f->height > 16384u || job.store[STORE_LUMA_SIZE] > 0x0a000000u ||
         job.store[STORE_CHROMA_SIZE] > 0x05000000u)
         return 0;
-    f.luma = f.stride * f.height;
-    if (f.deep) /* 12 bits per sample are used */
-        f.luma += f.luma >> 1;
-    if (f.stride < job.width || f.height < job.height || f.cols >> f.tile_cols == 0u ||
-        msg8(CUR_SLOT) > 16u || (msg8(CUR_SLOT) + 1u) * f.size > job.dpb_size)
+    f->luma = f->stride * f->height;
+    if (f->deep) /* 12 bits per sample are used */
+        f->luma += f->luma >> 1;
+    if (f->stride < job.width || f->height < job.height || f->cols >> f->tile_cols == 0u ||
+        msg8(CUR_SLOT) > 16u || (msg8(CUR_SLOT) + 1u) * f->size > job.dpb_size)
         return 0;
-    if (!intra()) {
-        for (i = 0; i < 3u; i++) {
-            if (msg8(REFS + i) > 16u || (msg8(REFS + i) + 1u) * f.size > job.dpb_size)
-                return 0;
-        }
-    }
-
-    s = map_data(job.session.lo, job.session.hi);
-    frames = last = maps = 0;
-    if (MEM32(s + S_MAGIC) == SESSION_MAGIC) {
-        frames = MEM32(s + S_FRAMES);
-        last = MEM32(s + S_LAST);
-        maps = MEM32(s + S_MAPS);
-    }
-    if (MEM32(s + S_MAGIC) != SESSION_MAGIC) {
-        for (i = 0; i < 17u; i++)
-            MEM32(s + S_SIZES + i * 4u) = 0;
-        MEM32(s + S_SIZE) = MEM32(s + S_MAP_VALID) = 0;
-    }
-    MEM32(s + S_MAGIC) = SESSION_MAGIC;
-    /* Reference pictures of another size would have to be scaled.  When the
-     * driver enlarges the store, older pictures keep their old layout. */
-    size = (job.width << 16) | job.height;
-    form = (f.stride << 16) | f.height;
     for (i = 0; i < 3u && !intra(); i++) {
-        u32 at = msg8(REFS + i) * 4u, other = MEM32(s + S_SIZES + at);
-
-        if (other && (other != size || MEM32(s + S_LAYOUTS + at) != form)) {
-            MEM32(s + S_SIZES + msg8(CUR_SLOT) * 4u) = SIZE_BAD;
-            flush_data();
+        if (msg8(REFS + i) > 16u || (msg8(REFS + i) + 1u) * f->size > job.dpb_size)
             return 0;
-        }
     }
-    MEM32(s + S_SIZES + msg8(CUR_SLOT) * 4u) = size;
-    MEM32(s + S_LAYOUTS + msg8(CUR_SLOT) * 4u) = form;
-    /* The segment map, once written, stays valid over frames without segments. */
-    have_map = MEM32(s + S_MAP_VALID) == 1u && MEM32(s + S_SIZE) == size && !independent();
-    MEM32(s + S_MAP_VALID) =
-        have_map || ((flags() & F_SEGMENTS) && (flags() & F_SEG_MAP)) ? 1u : 0u;
-    MEM32(s + S_SIZE) = size;
-    MEM32(s + S_FRAMES) = frames + 1u;
-    MEM32(s + S_LAST) = flags() << 16;
-    MEM32(s + S_MAPS) = maps + ((flags() & F_SEGMENTS) && (flags() & F_SEG_MAP) ? 1u : 0u);
-    flush_data();
+    return 1;
+}
 
-    ok = (u32)run_engine(&f, last, frames & 1u, maps & 1u, have_map);
-    if (!ok)
-        (void)replace_picture(&f, last, frames & 1u, maps & 1u);
-    return (int)ok;
+/* What the frames before have left in the session buffer. */
+struct past {
+    u32 frames, last, maps, have_map;
+};
+
+static void open_session(u32 s, struct past *p)
+{
+    u32 i;
+
+    p->frames = p->last = p->maps = 0;
+    if (MEM32(s + S_MAGIC) == SESSION_MAGIC) {
+        p->frames = MEM32(s + S_FRAMES);
+        p->last = MEM32(s + S_LAST);
+        p->maps = MEM32(s + S_MAPS);
+        return;
+    }
+    for (i = 0; i < 17u; i++)
+        MEM32(s + S_SIZES + i * 4u) = 0;
+    MEM32(s + S_SIZE) = MEM32(s + S_MAP_VALID) = 0;
+    MEM32(s + S_MAGIC) = SESSION_MAGIC;
+}
+
+/* Reference pictures of another size would have to be scaled.  When the driver enlarges the
+ * store, older pictures keep their old layout. */
+static int same_sizes(u32 s, u32 size, u32 form)
+{
+    u32 i, at, other;
+
+    for (i = 0; i < 3u && !intra(); i++) {
+        at = msg8(REFS + i) * 4u;
+        other = MEM32(s + S_SIZES + at);
+        if (other && (other != size || MEM32(s + S_LAYOUTS + at) != form))
+            return 0;
+    }
+    return 1;
+}
+
+/* Returns 0 when this frame cannot be decoded. */
+static int update_session(const struct frame *f, struct past *p)
+{
+    u32 s = map_data(job.session.lo, job.session.hi), slot = msg8(CUR_SLOT) * 4u;
+    u32 size = (job.width << 16) | job.height, form = (f->stride << 16) | f->height;
+    u32 new_map = (flags() & F_SEGMENTS) && (flags() & F_SEG_MAP) ? 1u : 0u;
+
+    open_session(s, p);
+    if (!same_sizes(s, size, form)) {
+        MEM32(s + S_SIZES + slot) = SIZE_BAD;
+        flush_data();
+        return 0;
+    }
+    MEM32(s + S_SIZES + slot) = size;
+    MEM32(s + S_LAYOUTS + slot) = form;
+    /* The segment map, once written, stays valid over frames without segments. */
+    p->have_map = MEM32(s + S_MAP_VALID) == 1u && MEM32(s + S_SIZE) == size && !independent();
+    MEM32(s + S_MAP_VALID) = p->have_map || new_map ? 1u : 0u;
+    MEM32(s + S_SIZE) = size;
+    MEM32(s + S_FRAMES) = p->frames + 1u;
+    MEM32(s + S_LAST) = flags() << 16;
+    MEM32(s + S_MAPS) = p->maps + new_map;
+    flush_data();
+    return 1;
+}
+
+int vp9_decode(void)
+{
+    struct frame f;
+    struct past p;
+
+    if (!layout_supported(SEPARATE_STORE) || !supported() || !find_frame(&f) ||
+        !update_session(&f, &p))
+        return 0;
+    if (run_engine(&f, p.last, p.frames & 1u, p.maps & 1u, p.have_map))
+        return 1;
+    (void)replace_picture(&f, p.last, p.frames & 1u, p.maps & 1u);
+    return 0;
 }

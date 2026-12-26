@@ -93,6 +93,13 @@ enum {
 enum { SAVE_SEGMENT = 1, LOAD_SEGMENT = 2, NEW_CONTEXTS = 4, SAVE_ROW = 8, LOAD_ROW = 16 };
 
 enum { SLICE_B = 0, SLICE_P = 1, SLICE_I = 2 };
+enum {
+    NAL_BLA_W_LP = 16,
+    NAL_IDR_W_RADL = 19,
+    NAL_IDR_N_LP = 20,
+    NAL_LAST_IRAP = 23,
+    NAL_LAST_SLICE = 31,
+};
 
 #define MOTION_ROW(cols, c) (((cols) * ((c) == 6u ? 128u : (c) == 5u ? 64u : 16u) + 255u) & ~255u)
 
@@ -399,80 +406,28 @@ static int skip_entry_points(u32 pps)
 #define SKIP 2
 
 /* slice_segment_header(); 0 if it needs something we lack. */
-static int read_header(struct header *h, u32 blocks)
+/* The driver knows which pictures are references; only the size of this part matters. */
+static int skip_reference_set(void)
 {
-    u32 pps = job.hevc[PPS_FLAGS / 4], sps = job.hevc[SPS_FLAGS / 4], nal, n, k, sao_y = 0,
-        sao_c = 0;
+    u32 n, k;
 
-    (void)u(1);
-    nal = u(6);
-    if (nal > 31u) /* no slice */
-        return SKIP;
-    (void)u(6);
-    (void)u(3);
-    h->address = h->dependent = 0;
-    n = u(1);
-    if (nal >= 16u && nal <= 23u)
-        (void)u(1);
-    (void)ue();
-    if (!n) {
-        if (blocks < 2u)
-            return 0;
-        if (pps & PPS_DEPENDENT)
-            h->dependent = u(1);
-        h->address = u(bits_for(blocks));
-        if (!h->address)
-            return 0;
-    }
-    if (h->dependent)
-        return skip_entry_points(pps);
-    if (h->address) {
-        (void)vcpu_port(PORT_SLICE_END, 0);
-        h->index++;
-    }
-    h->start = h->address;
-    h->tmvp = h->mvd_l1_zero = h->col_l1 = h->col_ref = h->weighted = h->denom = 0;
-    h->cb = h->cr = h->cabac_flip = 0;
-    h->merge = 5;
-    if (msg8(EXTRA_BITS))
-        (void)u(msg8(EXTRA_BITS));
-    h->type = ue();
-    if (h->type > SLICE_I)
-        return 0;
-    if (pps & PPS_OUTPUT)
-        (void)u(1);
-    if (nal != 19u && nal != 20u) {
-        (void)u(msg8(LOG2_POC) + 4u);
-        if (!u(1)) {
-            n = job.hevc[RPS_BITS / 4];
-            if (n == 0u || n > 1024u)
-                return 0;
-            for (; n; n -= k) {
-                k = n > 16u ? 16u : n;
-                (void)u(k);
-            }
-        } else if (msg8(NUM_RPS) > 1u) {
+    if (u(1)) { /* one of the sets in the headers */
+        if (msg8(NUM_RPS) > 1u)
             (void)u(bits_for(msg8(NUM_RPS)));
-        }
-        if (sps & SPS_LONG_TERM)
-            skip_long_term();
-        if (sps & SPS_TMVP)
-            h->tmvp = u(1);
+        return 1;
     }
-    if (sps & SPS_SAO) {
-        sao_y = u(1);
-        sao_c = u(1);
-    }
-    h->sao = sao_y | (sao_c << 1);
-    if (h->type != SLICE_I && !read_inter(h, pps))
+    n = job.hevc[RPS_BITS / 4];
+    if (n == 0u || n > 1024u)
         return 0;
-    h->qp = 26u + (u32)sign8(msg8(INIT_QP)) + se();
-    if ((int)h->qp > 51 || (int)h->qp < -6 * (int)msg8(DEPTH_Y))
-        return 0;
-    if (pps & PPS_CHROMA_QP) {
-        h->cb = se();
-        h->cr = se();
+    for (; n; n -= k) {
+        k = n > 16u ? 16u : n;
+        (void)u(k);
     }
+    return 1;
+}
+
+static void read_filters(struct header *h, u32 pps)
+{
     h->no_deblock = (pps & PPS_DB_OFF) != 0u;
     h->beta = msg8(BETA);
     h->tc = msg8(TC);
@@ -486,6 +441,83 @@ static int read_header(struct header *h, u32 blocks)
     h->lf_across = (pps & PPS_LF_SLICES) != 0u;
     if ((pps & PPS_LF_SLICES) && (h->sao || !h->no_deblock))
         h->lf_across = u(1);
+}
+
+/* What only the first segment of a slice has. */
+static int read_independent(struct header *h, u32 nal)
+{
+    u32 pps = job.hevc[PPS_FLAGS / 4], sps = job.hevc[SPS_FLAGS / 4];
+
+    h->start = h->address;
+    h->tmvp = h->mvd_l1_zero = h->col_l1 = h->col_ref = h->weighted = h->denom = 0;
+    h->cb = h->cr = h->cabac_flip = h->sao = 0;
+    h->merge = 5;
+    if (msg8(EXTRA_BITS))
+        (void)u(msg8(EXTRA_BITS));
+    h->type = ue();
+    if (h->type > SLICE_I)
+        return 0;
+    if (pps & PPS_OUTPUT)
+        (void)u(1);
+    if (nal != NAL_IDR_W_RADL && nal != NAL_IDR_N_LP) {
+        (void)u(msg8(LOG2_POC) + 4u);
+        if (!skip_reference_set())
+            return 0;
+        if (sps & SPS_LONG_TERM)
+            skip_long_term();
+        if (sps & SPS_TMVP)
+            h->tmvp = u(1);
+    }
+    if (sps & SPS_SAO) {
+        h->sao = u(1);
+        h->sao |= u(1) << 1;
+    }
+    if (h->type != SLICE_I && !read_inter(h, pps))
+        return 0;
+    h->qp = 26u + (u32)sign8(msg8(INIT_QP)) + se();
+    if ((int)h->qp > 51 || (int)h->qp < -6 * (int)msg8(DEPTH_Y))
+        return 0;
+    if (pps & PPS_CHROMA_QP) {
+        h->cb = se();
+        h->cr = se();
+    }
+    read_filters(h, pps);
+    return 1;
+}
+
+/* slice_segment_header() (7.3.6.1) */
+static int read_header(struct header *h, u32 blocks)
+{
+    u32 pps = job.hevc[PPS_FLAGS / 4], nal, first;
+
+    (void)u(1);
+    nal = u(6);
+    if (nal > NAL_LAST_SLICE)
+        return SKIP;
+    (void)u(6);
+    (void)u(3);
+    h->address = h->dependent = 0;
+    first = u(1);
+    if (nal >= NAL_BLA_W_LP && nal <= NAL_LAST_IRAP)
+        (void)u(1); /* no_output_of_prior_pics_flag */
+    (void)ue();     /* slice_pic_parameter_set_id */
+    if (!first) {
+        if (blocks < 2u)
+            return 0;
+        if (pps & PPS_DEPENDENT)
+            h->dependent = u(1);
+        h->address = u(bits_for(blocks));
+        if (!h->address)
+            return 0;
+    }
+    if (!h->dependent) {
+        if (h->address) {
+            (void)vcpu_port(PORT_SLICE_END, 0);
+            h->index++;
+        }
+        if (!read_independent(h, nal))
+            return 0;
+    }
     return skip_entry_points(pps);
 }
 
