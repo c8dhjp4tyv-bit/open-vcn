@@ -71,6 +71,13 @@ bit 5 (top) or 6 (bottom) in the slot number. `find_motion()` shows where direct
 find the motion of a frame that was decoded as two fields, and the other way round. For
 this open-vcn notes in the session buffer which slots hold field pairs.
 
+The motion of a picture is kept for later B pictures, 128 bytes for each macroblock and 64 from
+level 3.1 on. That of the bottom field comes behind that of the top field, at a multiple of 256
+bytes: R=0x38f and R=0x363 drop the low 8 bits without a word. Without the padding, a 720x480
+picture has the bottom field one macroblock too early. Then the end of the top field is lost,
+and direct blocks of bottom fields take the motion of a neighbour. Sizes like 640x480 fit by
+chance.
+
 - Port `mb_y << 16 | mb_x << 8 | 0x1d` starts a slice.
 - Port `0x1000c | type << 8 | tag << 12` waits for its end. `type` is 0 for I, 2 for P
   and 4 for B. `tag` is bits 8 to 12 of the previous result; a wrong tag ends the wait
