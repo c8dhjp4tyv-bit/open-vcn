@@ -443,7 +443,8 @@ static void find_motion(u32 first, u32 mx, u32 my, u32 mbw, u32 bottom_mb, int p
     motion.next = motion.at + (!pic.mbaff ? 0u : fields ? bottom_mb : 1u);
 }
 
-static u32 entry_word(u32 l, u32 i) { return entry(l, i)->slot | (list[l][i] >> 8 << 5); }
+/* Bit 7 marks a long-term picture: direct blocks do not scale the motion to it (8.4.1.2.3). */
+static u32 entry_word(u32 l, u32 i) { return entry(l, i)->slot | (list[l][i] >> 8 << 5) | (entry(l, i)->lt << 7); }
 
 static u32 poc_word(u32 poc) { return ((poc + 1u) & 0x7fffffffu) | 0x80000000u; }
 

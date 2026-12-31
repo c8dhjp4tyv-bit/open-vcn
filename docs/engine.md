@@ -78,6 +78,12 @@ picture has the bottom field one macroblock too early. Then the end of the top f
 and direct blocks of bottom fields take the motion of a neighbour. Sizes like 640x480 fit by
 chance.
 
+In the lists of references (R=0x4d5 and R=0x4e5, a byte for each entry), bit 7 marks a long-term
+picture. Temporal direct blocks need it: they take the motion to such a picture as it is, and
+scale all other motion by the distance in time (8.4.1.2.3 in the H.264 standard).
+
+`scripts/mkstreams_interlaced.sh` makes streams for both.
+
 - Port `mb_y << 16 | mb_x << 8 | 0x1d` starts a slice.
 - Port `0x1000c | type << 8 | tag << 12` waits for its end. `type` is 0 for I, 2 for P
   and 4 for B. `tag` is bits 8 to 12 of the previous result; a wrong tag ends the wait
