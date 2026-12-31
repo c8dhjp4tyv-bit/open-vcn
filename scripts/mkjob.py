@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Build decode jobs (driver-format messages) from an H.264 Annex B file.
 
-4:2:0 8-bit streams with sliding-window reference marking.
+4:2:0 8-bit streams.  Long-term references only for whole frames.
 usage: mkjob.py <in.h264> <out.job> [max frames]
 
 SWIZZLE=25 in the environment asks for a tiled target like the Android driver.
@@ -93,9 +93,8 @@ def sps(d):
     if s["poct"] == 0:
         s["l2poc"] = b.ue()
     elif s["poct"] == 1:
-        s["zero"] = b.u(1)
-        if (b.se(), b.se(), b.ue(), b.se()) != (0, 0, 1, 2):
-            sys.exit("POC type 1 only with two for each picture")
+        s["zero"], s["nonref"], s["bottom"] = b.u(1), b.se(), b.se()
+        s["cycle"] = [b.se() for _ in range(b.ue())]
     s["refs"], s["gaps"] = b.ue(), b.u(1)
     s["w"], s["h"] = (b.ue() + 1) * 16, (b.ue() + 1) * 16
     s["fmo"] = b.u(1)
@@ -125,6 +124,81 @@ def pps(d, s):
     return p
 
 
+def marking(b, s, p, t, st, ref, field):
+    """Read the slice header from the reference counts to dec_ref_pic_marking() -> its commands, or None"""
+    if st == 1:
+        b.u(1)
+    count = [p["l0"], p["l1"]]
+    if st != 2 and b.u(1):
+        count = [b.ue(), b.ue() if st == 1 else 0]
+    lists = {0: 1, 1: 2, 2: 0}[st]
+    for _ in range(lists):                              # ref_pic_list_modification()
+        if b.u(1):
+            while b.ue() != 3:
+                b.ue()
+    if (p["wp"] and st == 0) or (p["wb"] == 1 and st == 1):
+        b.ue(), b.ue()
+        for k in range(lists):
+            for _ in range(count[k] + 1):
+                if b.u(1):
+                    b.se(), b.se()
+                if b.u(1):
+                    b.se(), b.se(), b.se(), b.se()
+    if not ref:
+        return None
+    if t == 5:
+        b.u(1)
+        if b.u(1):
+            sys.exit("long-term IDR pictures are not supported")
+        return None
+    if not b.u(1):
+        return None
+    ops = []
+    while op := b.ue():
+        ops.append((op, *(b.ue() for _ in range(2 if op == 3 else op != 5))))
+    if field and ops:
+        sys.exit("marking commands of fields are not supported")
+    return ops
+
+
+def mark(refs, f, most, max_fn):
+    """Reference marking of 8.2.5: the references that are left before this picture joins them"""
+    f["lt"] = None
+    if f["ops"] is None:                                # the oldest short-term one goes
+        short = [r for r in refs if r["lt"] is None]
+        if len(refs) >= most and short:
+            refs.remove(min(short, key=lambda r: r["fn"] - (max_fn if r["fn"] > f["fn"] else 0)))
+        return refs
+    for op, *v in f["ops"]:
+        pic = (f["fn"] - v[0] - 1) % max_fn if op in (1, 3) else None
+        if op == 1:
+            refs = [r for r in refs if r["lt"] is not None or r["fn"] != pic]
+        elif op == 2:
+            refs = [r for r in refs if r["lt"] != v[0]]
+        elif op == 3:
+            refs = [r for r in refs if r["lt"] != v[1]]
+            for r in refs:
+                if r["lt"] is None and r["fn"] == pic:
+                    r["lt"] = v[1]
+        elif op == 4:
+            refs = [r for r in refs if r["lt"] is None or r["lt"] < v[0]]
+        elif op == 6:
+            refs = [r for r in refs if r["lt"] != v[0]]
+            f["lt"] = v[0]
+        else:
+            sys.exit("memory_management_control_operation 5 is not supported")
+    return refs
+
+
+def poc_type_1(s, offset, f):
+    """-> what 8.2.1.2 expects for the top field and for the bottom field"""
+    n = offset + f["fn"] if s["cycle"] else 0
+    if n and not f["ref"]:
+        n -= 1
+    expected = sum(s["cycle"][k % len(s["cycle"])] for k in range(n)) + (0 if f["ref"] else s["nonref"])
+    return expected, expected + s["bottom"]
+
+
 def nal_units(data):
     pos, i = [], data.find(b"\0\0\1")
     while i >= 0:
@@ -145,7 +219,7 @@ def main():
         elif t == 8:
             P = pps(n[1:], S)
         elif t in (1, 5):
-            b = Bits(n[1:200])
+            b = Bits(n[1:400])
             first, st, _ = b.ue(), b.ue() % 5, b.ue()
             fn = b.u(S["l2fn"] + 4)
             field = 0 if S["fmo"] else b.u(1)           # 1 top, 2 bottom
@@ -154,9 +228,14 @@ def main():
             if t == 5:
                 b.ue()
             lsb = b.u(S["l2poc"] + 4) if S["poct"] == 0 else 0
-            delta = b.se() if S["poct"] == 0 and P["bfpoc"] and not field else 0
+            deltas = S["poct"] == 0 or S["poct"] == 1 and not S["zero"]
+            shift = b.se() if S["poct"] == 1 and deltas else 0
+            delta = b.se() if deltas and P["bfpoc"] and not field else 0
+            if P["rpc"]:
+                b.ue()
             if first == 0:
-                frames.append(dict(idr=t == 5, ref=ref, fn=fn, lsb=lsb, S=S, P=P, bs=b"", st=st, n=0, field=field, delta=delta, second=False))
+                frames.append(dict(idr=t == 5, ref=ref, fn=fn, lsb=lsb, S=S, P=P, bs=b"", st=st, n=0, field=field, delta=delta, second=False,
+                                   shift=shift, ops=marking(b, S, P, t, st, ref, field)))
                 f = frames[-2] if len(frames) > 1 else None
                 frames[-1]["second"] = bool(f and field and f["field"] == 3 - field and not f["second"] and f["fn"] == fn)
             frames[-1]["bs"] += b"\0\0\1" + n
@@ -190,6 +269,10 @@ def main():
             if pfn > f["fn"]:
                 off += 1 << (s["l2fn"] + 4)
             poc = 2 * (off + f["fn"]) - (0 if f["ref"] else 1)
+            if s["poct"] == 1:
+                top, bottom = poc_type_1(s, off, f)
+                poc = f["shift"] + (bottom if f["field"] == 2 else top)
+                f["delta"] += s["bottom"]
         pfn = f["fn"]
         pocs = [poc, poc + f["delta"]]
         if f["second"]:                 # shares the picture with the first field
@@ -212,7 +295,8 @@ def main():
                           p["qp"], p["qs"], p["cqp"], p["cqp2"], 0, 0, p["l0"], p["l1"], 0, 0) + b"\x10" * 224
         fnl, pl, idl = [0] * 16, [0] * 32, [0xFF] * 16
         for k, r in enumerate(refs):
-            fnl[k], pl[2 * k], pl[2 * k + 1], idl[k] = r["fn"], *r["poc"], r["slot"]
+            fnl[k], pl[2 * k], pl[2 * k + 1] = r["fn"] if r["lt"] is None else r["lt"], *r["poc"]
+            idl[k] = r["slot"] | (r["lt"] is not None) << 7
         avc += struct.pack("<I16I2i32i2I16B", f["fn"], *fnl, *pocs, *pl, slot, len(refs), *idl)
         # reserved[122], then the MVC block (8 + one 132-byte element)
         avc += b"\0" * (488 + 140) + struct.pack("<2I", 0, sum(r["used"] << 2 * k for k, r in enumerate(refs)))
@@ -230,8 +314,8 @@ def main():
         if f["ref"] and f["second"] and refs and refs[0]["slot"] == slot:
             refs[0].update(poc=pocs, used=3)
         elif f["ref"]:
-            refs.insert(0, dict(fn=f["fn"], poc=pocs, slot=slot, used=f["field"] or 3))
-            refs = refs[:max(s["refs"], 1)]
+            refs = mark(refs, f, max(s["refs"], 1), 1 << (s["l2fn"] + 4))
+            refs.insert(0, dict(fn=f["fn"], poc=pocs, slot=slot, used=f["field"] or 3, lt=f["lt"]))
     open(sys.argv[2], "wb").write(b"".join(out))
     print(f"{sys.argv[2]}: {W}x{H} pitch {pitch} height {dh} frames {len(frames)}:", "; ".join(info[:4]))
 

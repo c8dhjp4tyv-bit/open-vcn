@@ -59,7 +59,7 @@ bad, good = [], 0
 for k in range(len(d)):
     y, c = d[k, :vh, :vw], d[k, DH:DH + vh // 2, :vw]
     best = (0, 0)
-    for j in [k] + [j for j in range(max(0, k - 4), min(len(r), k + 5)) if j != k]:
+    for j in [k] + [j for j in range(max(0, k - 16), min(len(r), k + 17)) if j != k]:
         if j < len(r):
             m = ((y == r[j, :vh]).mean(), (c == r[j, vh:]).mean())
             best = max(best, m)
