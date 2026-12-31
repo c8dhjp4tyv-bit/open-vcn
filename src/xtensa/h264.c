@@ -387,10 +387,19 @@ static void save_field_slots(void)
  * picture can be a frame when we decode a field, and the other way round. */
 static volatile struct { u32 group, at, next, source, kind; } motion;
 
-static void find_motion(u32 first, u32 mx, u32 my, u32 mbw, u32 mbh, int poc)
+/* The engine ignores the low 8 bits of the address of a field, so the bottom field
+ * may start a few macroblocks later than the top field ends. */
+static u32 bottom_start(u32 field_mbs, u32 mb_bytes)
+{
+    u32 step = 256u / mb_bytes;
+
+    return (field_mbs + step - 1u) & ~(step - 1u);
+}
+
+static void find_motion(u32 first, u32 mx, u32 my, u32 mbw, u32 bottom_mb, int poc)
 {
     const volatile struct ref *r = &refs[list[1][0] & 255u];
-    u32 part = list[1][0] >> 8, fields = (field_slots >> r->slot) & 1u, row = my, at;
+    u32 part = list[1][0] >> 8, fields = (field_slots >> r->slot) & 1u, row = my, start = 0, at;
 
     if (pic.part && r->slot == job.avc[AVC_CUR_SLOT])
         fields = 1;
@@ -411,7 +420,7 @@ static void find_motion(u32 first, u32 mx, u32 my, u32 mbw, u32 mbh, int poc)
         return;
     }
     if (pic.part) {                                     /* field, from a field */
-        row += part == BOTTOM ? mbh : 0u;
+        start = part == BOTTOM ? bottom_mb : 0u;
         motion.source = 0x20u | (part & 2u);
         motion.kind = part;
     } else if (fields) {                                /* frame, from the field that is nearer in time */
@@ -421,17 +430,17 @@ static void find_motion(u32 first, u32 mx, u32 my, u32 mbw, u32 mbh, int poc)
         top = top < 0 ? -top : top;
         bottom = bottom < 0 ? -bottom : bottom;
         if (!pic.mbaff && top >= bottom)
-            row += mbh >> 1;
+            start = bottom_mb;
         motion.source = pic.mbaff ? 0x0fu : top < bottom ? 8u : 0x0au;
         motion.kind = 0;
     } else {
         motion.source = pic.mbaff ? 0x11u : 0x0cu;
         motion.kind = pic.mbaff ? 0x14u : 4u;
     }
-    motion.group = (row & ~3u) * mbw;
-    at = pic.mbaff && !fields ? first : row * mbw + mx;
+    motion.group = start + (row & ~3u) * mbw;
+    at = pic.mbaff && !fields ? first : start + row * mbw + mx;
     motion.at = at - motion.group;
-    motion.next = motion.at + (!pic.mbaff ? 0u : fields ? (mbh >> 1) * mbw : 1u);
+    motion.next = motion.at + (!pic.mbaff ? 0u : fields ? bottom_mb : 1u);
 }
 
 static u32 entry_word(u32 l, u32 i) { return entry(l, i)->slot | (list[l][i] >> 8 << 5); }
@@ -532,6 +541,7 @@ static u32 decode_slice(u32 index, u32 next, u32 *spatial, u32 *lost)
     u32 mvsize = job.avc[AVC_PROFILE] == 0u ? 0u : (mbs * (job.avc[AVC_LEVEL] >= 31u ? 128u : 192u) + 255u) & ~255u;
     u32 max_fn = 1u << (avc8(AVC_LOG2_FN) + 4u);
     u32 mvunit = job.avc[AVC_LEVEL] >= 31u ? 64u : 128u;
+    u32 bottom_mb = bottom_start(mbs >> 1, mvunit);
     u32 direct_8x8 = sps & SPS_DIRECT_8X8;  /* direct blocks take motion from corners */
     u32 cabac = (pps >> 8) & 1u, wp = (pps >> 6) & 1u, wb = (pps >> 4) & 3u;
     u32 nal = 0, first, type, idr, i, k, l, lists, idc = 0, qp, dbk = 0, denom = 0;
@@ -668,7 +678,7 @@ static u32 decode_slice(u32 index, u32 next, u32 *spatial, u32 *lost)
         my = first / mbw;
     }
     if (type == 1u)
-        find_motion(first, mx, my, mbw, mbh, poc);
+        find_motion(first, mx, my, mbw, bottom_mb, poc);
 
     wr(0x42fu, mbh);
     if (index == 0u) {
@@ -736,7 +746,7 @@ static u32 decode_slice(u32 index, u32 next, u32 *spatial, u32 *lost)
     wr(0x42au, 0x40000u | (qp << 12) | list_len[0] | (type == 1u ? list_len[1] << 6 : 0u));
     wr(0x4c9u, mode);
     if (index == 0u) {
-        wr(0x38fu, cur * mvsize + (pic.part == BOTTOM && mvsize ? mbs * mvunit : 0u));
+        wr(0x38fu, cur * mvsize + (pic.part == BOTTOM && mvsize ? bottom_mb * mvunit : 0u));
         wr(0x512u, 0u);
         wr(0x390u, 0x7ffu);
         wr(0x364u, 0xffu);
