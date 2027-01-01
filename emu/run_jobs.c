@@ -1,232 +1,387 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* Decode a job file made by scripts/mkjob.py on the console, through
- * /dev/vcn_hil: firmware in the emulator (default), the original on the real
- * VCPU (NATIVE=1) or our image on the real VCPU (NATIVE=1 OWN=1).  MOCK=1 needs
- * no hardware: it only shows what the firmware does, see ports.c.
- * usage: run_jobs <fw> <file.job> <trace|/dev/null> <out.nv12> */
+/* Decode a job file made by scripts/mkjob*.py.  The firmware runs in the emulator and
+ * drives the console's engine.  NATIVE=1 runs the driver's firmware on the real VCPU,
+ * NATIVE=1 OWN=1 runs <fw> there, and MOCK=1 needs no hardware.  See device.h.
+ *
+ * A job file is a struct job_file, for VP9 the first probability tables, and for each
+ * picture the size of the message, the size of the data, and both. */
+#include "device.h"
 #include "ports.h"
+#include "regs.h"
 #include <stdlib.h>
 #include <string.h>
-#include <fcntl.h>
 #include <unistd.h>
-#include <sys/ioctl.h>
-#include <sys/mman.h>
-#include "../kmod/hil/vcn_hil.h"
 
-static uint64_t base;
-#define RING   (base)
-#define FENCE  (base + 0x2000u)
-#define IBVA   (base + 0x10000u)
-#define SESVA  (base + 0x100000u)      /* 128K session + hw context */
-#define MSGVA  (base + 0x800000u)      /* message, scaling tables, feedback */
-#define BSVA   (base + 0x900000u)
-#define DPBVA  (base + 0x1000000u)
-#define CTXVA  (base + ctx_at)
-#define DTVA   (base + target_at)
+#define JOB_MAGIC 0x424a4356 /* "VCJB" */
+
+struct job_file {
+    uint32_t magic;
+    uint32_t width, height;
+    uint32_t pitch, lines;
+    uint32_t target_size;
+    uint32_t pictures;
+    uint32_t codec; /* JOB_*, and a flag above bit 8: the message ends with scaling lists */
+};
+
+/* The high bits of the data size: 1 first, 3 second field of a picture. */
+#define DATA_SIZE(v)   ((v) & 0x3fffffff)
+#define DATA_FIELD(v)  ((v) >> 30)
+
+#define RING_DWORDS    1024
+#define MAX_MESSAGE    0x1800
+#define MAX_DATA       0x600000
+#define VP9_TABLES     2304
+#define VP9_PROBS      2560 /* for each picture */
+#define SCALING_BYTES  992
+#define CONTEXT_OFFSET 0x120000 /* behind the session buffer */
+#define DPB_OFFSET     0x1000000
+
+/* Where things are in the GPU buffer. */
+static struct {
+    uint64_t ring, fence, ib, session;
+    uint64_t message, scaling, feedback, probs;
+    uint64_t data, dpb, context, target;
+} mem;
 
 static struct vcn *c;
-static int fd, native, mock, quiet;
-static uint64_t ctx_at, target_at;
-static uint32_t rp, ibn;
+static enum mode mode;
+static int quiet;
+static uint32_t ring_pos, ib_pos;
 
-static uint32_t hrd(uint32_t r)
-{ struct vcn_hil_reg g = { r, 0 }; if (ioctl(fd, VCN_HIL_RD, &g)) { fprintf(stderr, "rd %x: ", r); perror("ioctl"); } return g.v; }
-static void hwr(uint32_t r, uint32_t v)
-{ struct vcn_hil_reg g = { r, v }; if (ioctl(fd, VCN_HIL_WR, &g)) { fprintf(stderr, "wr %x: ", r); perror("ioctl"); } }
-static uint32_t hport(uint32_t p, uint32_t v)
-{ struct vcn_hil_reg g = { p, v }; if (ioctl(fd, VCN_HIL_PORT, &g)) { fprintf(stderr, "port %x: ", p); perror("ioctl"); exit(4); } return g.v; }
+static uint64_t align(uint64_t v, uint64_t a) { return (v + a - 1) & ~(a - 1); }
 
-static uint32_t mport(uint32_t p, uint32_t v) { return ports_move(c, p, v); }
+static void w32(uint64_t va, uint32_t v) { gpu_w32(c, 0, va, v); }
 
-static void hselect(uint32_t p)
-{ struct vcn_hil_reg g = { p, 0 }; if (ioctl(fd, VCN_HIL_SELECT, &g)) perror("select"); }
-
-static void w32(struct vcn *c, uint64_t va, uint32_t v) { gpu_w32(c, 0, va, v); }
-static void rw(struct vcn *c, uint32_t v) { w32(c, RING + (rp++ & 1023) * 4, v); }
-#define D(o, v) do { rw(c, o); rw(c, v); } while (0)
-static void iw(struct vcn *c, uint32_t o, uint32_t v) { w32(c, IBVA + ibn++ * 4, o); w32(c, IBVA + ibn++ * 4, v); }
-static void cmd(struct vcn *c, uint32_t id, uint64_t va)
-{ iw(c, 0x504, (uint32_t)va); iw(c, 0x505, (uint32_t)(va >> 32)); iw(c, 0x503, id << 1); }
-static void m32(struct vcn *c, uint32_t off, uint32_t v) { w32(c, MSGVA + off, v); }
-
-/* What the firmware left in memory: session, message with tables and feedback. */
-static uint32_t memory_sum(struct vcn *c)
+static void copy_to_gpu(uint64_t va, const uint32_t *data, uint32_t bytes)
 {
-    const uint64_t at[2] = { SESVA, MSGVA };
-    uint32_t v = 2166136261u, i, k;
-
-    for (k = 0; k < 2; k++)
-        for (i = 0; i < 0x4000; i += 4) v = (v ^ gpu_r32(c, 0, at[k] + i)) * 16777619u;
-    return v;
+    for (uint32_t i = 0; i < bytes; i += 4)
+        w32(va + i, data[i / 4]);
 }
 
-static int rd(struct vcn *c, uint32_t r, uint32_t *v) { (void)c; (void)r; (void)v; return 0; }
-
-static int submit(struct vcn *c, uint32_t seq)
+/* Both take pairs of register and value. */
+static void ring(uint32_t r, uint32_t v)
 {
-    uint32_t t, d0 = c->job_done;
-    uint64_t end;
+    w32(mem.ring + (ring_pos++ % RING_DWORDS) * 4, r);
+    w32(mem.ring + (ring_pos++ % RING_DWORDS) * 4, v);
+}
+
+static void ib(uint32_t r, uint32_t v)
+{
+    w32(mem.ib + ib_pos++ * 4, r);
+    w32(mem.ib + ib_pos++ * 4, v);
+}
+
+static void ib_buffer(uint32_t command, uint64_t va)
+{
+    ib(DRV_GPCOM_VCPU_DATA0, (uint32_t)va);
+    ib(DRV_GPCOM_VCPU_DATA1, (uint32_t)(va >> 32));
+    ib(DRV_GPCOM_VCPU_CMD, command << 1);
+}
+
+static void kernel_command(uint32_t command) { ring(DRV_GPCOM_VCPU_CMD, KMD_CMD | command << 1); }
+
+/* The ring as vcn_v2_0.c fills it. */
+static void fill_ring(uint32_t seq)
+{
+    while (ib_pos & 15)
+        ib(DRV_NO_OP, 0);
+    ring(DRV_GPCOM_VCPU_DATA0, 0);
+    kernel_command(KMD_PACKET_START);
+    ring(DRV_RBC_IB_VMID, 0);
+    ring(DRV_RBC_IB_BAR_LOW, (uint32_t)mem.ib);
+    ring(DRV_RBC_IB_BAR_HIGH, (uint32_t)(mem.ib >> 32));
+    ring(DRV_RBC_IB_SIZE, ib_pos);
+    ring(DRV_CONTEXT_ID, seq);
+    ring(DRV_GPCOM_VCPU_DATA0, (uint32_t)mem.fence);
+    ring(DRV_GPCOM_VCPU_DATA1, (uint32_t)(mem.fence >> 32));
+    kernel_command(KMD_FENCE);
+    ring(DRV_GPCOM_VCPU_DATA0, 0);
+    ring(DRV_GPCOM_VCPU_DATA1, 0);
+    kernel_command(KMD_TRAP);
+    kernel_command(KMD_PACKET_END);
+    while (ring_pos & 15)
+        ring(DRV_NO_OP, 0);
+    ib_pos = 0;
+}
+
+static int fence_arrived(uint32_t seq) { return gpu_r32(c, 0, mem.fence) == seq; }
+
+static int run_native(uint32_t seq)
+{
+    uint32_t t;
+
+    __sync_synchronize();
+    device_write(UVD_RBC_RB_WPTR, ring_pos % RING_DWORDS);
+    for (t = 0; t < 1500 && !fence_arrived(seq); t++)
+        usleep(100);
+    if (t == 1500 || !quiet)
+        printf("job %u: %s %u us rptr %x wptr %x\n", seq, t < 1500 ? "fence" : "NO FENCE", t * 100,
+               device_read(UVD_RBC_RB_RPTR), device_read(UVD_RBC_RB_WPTR));
+    return t < 1500;
+}
+
+static int run_emulated(uint32_t seq)
+{
+    uint64_t end = c->icount + 30000000;
+    uint32_t done = c->job_done;
     int fence;
 
-    while (ibn & 15) iw(c, getenv("PADC") ? 0x1ff : 0x53f, 0);
-    if (c->trace) fprintf(c->trace, "=== job %u\n", seq);
-    D(0x504, 0); D(0x503, 0x80000014);
-    D(0x1e1, 0); D(0x5a7, (uint32_t)IBVA); D(0x5a6, (uint32_t)(IBVA >> 32)); D(0x1e2, ibn);
-    if (getenv("PADA")) while (rp & 15) D(0x53f, 0);
-    if (getenv("PADB")) { D(0x53f, 0); D(0x53f, 0); D(0x53f, 0); D(0x53f, 0); }
-    D(0x1fd, seq); D(0x504, (uint32_t)FENCE); D(0x505, (uint32_t)(FENCE >> 32)); D(0x503, 0x80000000);
-    D(0x504, 0); D(0x505, 0); D(0x503, 0x80000002); D(0x503, 0x80000016);
-    while (rp & 0xf) D(0x53f, 0);
-    ibn = 0;
-    if (native) {
-        __sync_synchronize();
-        hwr(0x265, rp & 1023);
-        for (t = 0; t < 1500 && gpu_r32(c, 0, FENCE) != seq; t++) usleep(100);
-        if (!quiet) { uint32_t q; printf("fb"); for (q = 0; q < 12; q++) printf(" %x", gpu_r32(c, 0, MSGVA + 0x1800 + q * 4)); puts(""); }
-        if (t == 1500 || !quiet)
-            printf("job %u: %s %u us rptr %x wptr %x\n", seq, t < 1500 ? "fence" : "NO FENCE", t * 100, hrd(0x264), hrd(0x265));
-        return t < 1500;
-    }
-    c->mmio[0x265] = rp & 1023;
-    /* The original firmware runs these jobs twice and gives no fence. */
-    end = c->icount + 30000000u;
-    while (!c->stop && c->icount < end && gpu_r32(c, 0, FENCE) != seq && c->job_done < d0 + 2u) {
-        if (getenv("CALLS") && c->job_done >= d0 + (atoi(getenv("CALLS")) & 1)) c->call_log = 1;
+    c->mmio[UVD_RBC_RB_WPTR] = ring_pos % RING_DWORDS;
+    /* AMD's firmware runs these jobs twice and gives no fence. */
+    while (!c->stop && c->icount < end && !fence_arrived(seq) && c->job_done < done + 2)
         xt_run(c, 50);
-    }
-    c->call_log = 0;
     xt_run(c, 60000);
-    fence = gpu_r32(c, 0, FENCE) == seq;
-    printf("job %u: %s done=%u stop=%s pc=%08x\n", seq, fence ? "fence" : "no fence", c->job_done - d0,
-           xt_stop_name(c->stop), c->fault_pc);
-    return !c->stop && (fence || c->job_done > d0);
+    fence = fence_arrived(seq);
+    printf("job %u: %s done=%u stop=%s pc=%08x\n", seq, fence ? "fence" : "no fence",
+           c->job_done - done, xt_stop_name(c->stop), c->fault_pc);
+    return !c->stop && (fence || c->job_done > done);
 }
 
-/* Place the buffers for the sizes in the decode messages.  Returns the end. */
-static uint64_t place(FILE *f, uint32_t pictures, int vp9, uint32_t target)
+static int submit(uint32_t seq)
 {
-    static uint32_t m[0x1800 / 4];
-    uint32_t len[2], k, i, at, dpb = 0, ctx = 0;
-    long start = ftell(f);
+    if (c->trace)
+        fprintf(c->trace, "=== job %u\n", seq);
+    fill_ring(seq);
+    return mode == MODE_NATIVE ? run_native(seq) : run_emulated(seq);
+}
 
-    if (vp9) fseek(f, 2304, SEEK_CUR);
-    for (k = 0; k < pictures; k++) {
-        if (fread(len, 4, 2, f) != 2) break;
-        len[1] &= 0x3fffffffu;
-        if (len[0] > sizeof(m) || fread(m, 1, len[0], f) != len[0]) break;
-        fseek(f, (long)len[1] + (vp9 ? 2560 : 0), SEEK_CUR);
-        for (i = 0; i < m[2] && 28 + i * 16 < len[0]; i++) {
+/* The largest store and context that the messages of the file ask for. */
+static void find_sizes(FILE *f, const struct job_file *job, uint32_t *dpb, uint32_t *context)
+{
+    static uint32_t m[MAX_MESSAGE / 4];
+    long start = ftell(f);
+    int vp9 = job->codec == JOB_VP9;
+    uint32_t size[2], k, i, at;
+
+    *dpb = *context = 0;
+    if (vp9)
+        fseek(f, VP9_TABLES, SEEK_CUR);
+    for (k = 0; k < job->pictures; k++) {
+        if (fread(size, 4, 2, f) != 2 || size[0] > sizeof(m) || fread(m, 1, size[0], f) != size[0])
+            break;
+        fseek(f, (long)DATA_SIZE(size[1]) + (vp9 ? VP9_PROBS : 0), SEEK_CUR);
+        /* m[2] parts, each with its type and its offset */
+        for (i = 0; i < m[2] && 28 + i * 16 < size[0]; i++) {
             at = m[7 + i * 4] / 4;
-            if (m[6 + i * 4] != 2 || at + 10 > len[0] / 4) continue;
-            if (m[at + 5] > dpb) dpb = m[at + 5];
-            if (m[at + 9] > ctx) ctx = m[at + 9];
+            if (m[6 + i * 4] != 2 || at + 10 > size[0] / 4)
+                continue;
+            if (m[at + 5] > *dpb)
+                *dpb = m[at + 5];
+            if (m[at + 9] > *context)
+                *context = m[at + 9];
         }
     }
     fseek(f, start, SEEK_SET);
-    at = 0x1000000u;
-    ctx_at = 0x120000u;                                      /* behind the session buffer, when it fits */
-    target_at = ((uint64_t)at + dpb + 0xffffu) & ~0xffffull;
-    if (ctx > 0x6e0000u) {
-        ctx_at = target_at;
-        target_at = (ctx_at + ctx + 0xffffu) & ~0xffffull;
+}
+
+/* Returns the size of the whole buffer. */
+static uint64_t place_buffers(FILE *f, const struct job_file *job)
+{
+    uint32_t dpb, context;
+
+    find_sizes(f, job, &dpb, &context);
+    mem.ring = 0;
+    mem.fence = 0x2000;
+    mem.ib = 0x10000;
+    mem.session = 0x100000;
+    mem.context = CONTEXT_OFFSET;
+    mem.message = 0x800000;
+    mem.data = 0x900000;
+    mem.dpb = DPB_OFFSET;
+    mem.target = align(DPB_OFFSET + (uint64_t)dpb, 0x10000);
+    if (context > mem.message - mem.context) {
+        mem.context = mem.target;
+        mem.target = align(mem.context + context, 0x10000);
     }
-    return target_at + target;
+    mem.feedback = mem.message + 0x1800;
+    mem.probs = mem.message + 0x2000;
+    return mem.target + job->target_size;
+}
+
+static void move_buffers(uint64_t base)
+{
+    uint64_t *at = (uint64_t *)&mem;
+
+    for (size_t i = 0; i < sizeof(mem) / sizeof(*at); i++)
+        at[i] += base;
+}
+
+static void start_ring(const char *trace)
+{
+    if (mode == MODE_NATIVE) {
+        device_write(UVD_LMI_RBC_RB_64BIT_BAR_LOW, (uint32_t)mem.ring);
+        device_write(UVD_LMI_RBC_RB_64BIT_BAR_HIGH, (uint32_t)(mem.ring >> 32));
+        device_write(UVD_RBC_RB_RPTR, 0);
+        device_write(UVD_RBC_RB_WPTR, 0);
+        return;
+    }
+    device_boot(c, trace);
+    c->mmio[UVD_LMI_RBC_RB_64BIT_BAR_LOW] = (uint32_t)mem.ring;
+    c->mmio[UVD_LMI_RBC_RB_64BIT_BAR_HIGH] = (uint32_t)(mem.ring >> 32);
+    c->mmio[UVD_RBC_RB_CNTL] = 0x11010100 | 12; /* 2^12 bytes */
+}
+
+static int create_session(const struct job_file *job)
+{
+    int vp9 = job->codec == JOB_VP9;
+    /* rvcn_dec_message_header_t with one part, and rvcn_dec_message_create_t */
+    const uint32_t create[] = {
+        40,
+        56,
+        1,
+        0,
+        0x1234,
+        0,
+        1,
+        40,
+        16,
+        0,
+        job->codec,
+        0,
+        vp9 ? 8192 : job->width,
+        vp9 ? 4352 : job->height,
+    };
+
+    copy_to_gpu(mem.message, create, sizeof(create));
+    ib_buffer(CMD_SESSION_CONTEXT_BUFFER, mem.session);
+    ib_buffer(CMD_MSG_BUFFER, mem.message);
+    return submit(1);
+}
+
+/* Tell the stand-in for the engine which picture comes. */
+static void mock_picture(const struct job_file *job, uint32_t data_size)
+{
+    const uint32_t *message = (uint32_t *)gpu_ptr(c, 0, mem.message), *hevc = message;
+
+    for (uint32_t i = 0; i < message[2]; i++)
+        if (message[6 + i * 4] == 13)
+            hevc = message + message[7 + i * 4] / 4;
+    ports_picture(job->codec, gpu_ptr(c, 0, mem.data), data_size, job->width, job->height, hevc);
+}
+
+/* Copy one picture from the file.  Returns 0 at its end. */
+static int load_picture(FILE *f, const struct job_file *job, uint32_t *field)
+{
+    static uint32_t buf[MAX_DATA / 4 + 1];
+    uint32_t size[2], i;
+
+    if (fread(size, 4, 2, f) != 2)
+        return 0;
+    *field = DATA_FIELD(size[1]);
+    size[1] = DATA_SIZE(size[1]);
+    if (size[0] > MAX_MESSAGE || size[1] > MAX_DATA)
+        return 0;
+    if (fread(buf, 1, size[0], f) != size[0])
+        return 0;
+    copy_to_gpu(mem.message, buf, size[0]);
+    if (fread(buf, 1, size[1], f) != size[1])
+        return 0;
+    copy_to_gpu(mem.data, buf, size[1]);
+    if (mode == MODE_MOCK)
+        mock_picture(job, size[1]);
+
+    if (job->codec == JOB_VP9) {
+        if (fread(buf, 1, VP9_PROBS, f) != VP9_PROBS)
+            return 0;
+        copy_to_gpu(mem.probs, buf, VP9_PROBS);
+    } else {
+        for (i = 0; i < SCALING_BYTES; i += 4)
+            w32(mem.probs + i, 0x10101010); /* flat scaling lists */
+    }
+    for (i = 0; i < 64; i += 4)
+        w32(mem.feedback + i, i < 8 ? 44 : 0);
+    return 1;
+}
+
+static int decode_picture(const struct job_file *job, uint32_t seq)
+{
+    ib_buffer(CMD_SESSION_CONTEXT_BUFFER, mem.session);
+    ib_buffer(CMD_MSG_BUFFER, mem.message);
+    ib_buffer(CMD_DPB_BUFFER, mem.dpb);
+    ib_buffer(CMD_CONTEXT_BUFFER, mem.context);
+    ib_buffer(job->codec == JOB_VP9 ? CMD_PROB_TBL_BUFFER : CMD_IT_SCALING_TABLE_BUFFER,
+              mem.scaling);
+    ib_buffer(CMD_FEEDBACK_BUFFER, mem.feedback);
+    ib_buffer(CMD_BITSTREAM_BUFFER, mem.data);
+    ib_buffer(CMD_DECODING_TARGET_BUFFER, mem.target);
+    ib(DRV_ENGINE_CNTL, 1);
+    return submit(seq);
+}
+
+/* What the firmware left in the session and around the message. */
+static uint32_t memory_sum(void)
+{
+    const uint64_t at[2] = { mem.session, mem.message };
+    uint32_t v = 2166136261u;
+
+    for (int k = 0; k < 2; k++)
+        for (uint32_t i = 0; i < 0x4000; i += 4)
+            v = (v ^ gpu_r32(c, 0, at[k] + i)) * 16777619; /* FNV-1a */
+    return v;
+}
+
+static int load_vp9_tables(FILE *f)
+{
+    uint32_t tables[VP9_TABLES / 4];
+
+    if (fread(tables, 1, sizeof(tables), f) != sizeof(tables))
+        return -1;
+    copy_to_gpu(mem.context, tables, sizeof(tables));
+    return 0;
 }
 
 int main(int argc, char **argv)
 {
-    struct vcn_hil_info info;
-    static uint32_t hdr[8], len[2], buf[2 << 20];
-    uint32_t i, k, ok = 0, good = 0, field, lists;
-    FILE *f, *o;
+    uint32_t k, field, flags, finished = 0, complete = 0;
+    struct job_file job;
+    uint64_t size;
+    FILE *in, *out;
 
     c = vcn_new();
-    if (argc < 5 || vcn_load(c, argv[1]) || !(f = fopen(argv[2], "rb")) || !(o = fopen(argv[4], "wb"))) {
-        fprintf(stderr, "usage: run_jobs <fw> <file.job> <trace> <out.nv12>\n");
+    if (argc != 5 || vcn_load(c, argv[1]) || !(in = fopen(argv[2], "rb")) ||
+        !(out = fopen(argv[4], "wb"))) {
+        fprintf(stderr, "usage: run_jobs <fw> <file.job> <trace|/dev/null> <out.nv12>\n");
         return 2;
     }
-    if (fread(hdr, 4, 8, f) != 8 || hdr[0] != 0x424a4356) return 2;
-    native = getenv("NATIVE") != NULL;
-    mock = getenv("MOCK") != NULL;
-    lists = hdr[7] >> 8;                 /* the message block ends with scaling lists */
-    hdr[7] &= 0xff;
-    quiet = hdr[6] > 12;
-    if (mock) {
-        info.gpu_addr = 0xf416f00000ull;
-        info.bo_size = (uint32_t)place(f, hdr[6], hdr[7] == 0x11, hdr[5]);
-        goto begin;
+    if (fread(&job, sizeof(job), 1, in) != 1 || job.magic != JOB_MAGIC) {
+        fprintf(stderr, "%s is not a job file\n", argv[2]);
+        return 2;
     }
-    fd = open("/dev/vcn_hil", O_RDWR);
-    if (getenv("OWN")) {
-        static uint8_t fw[512 << 10];
-        FILE *ff = fopen(argv[1], "rb");
-        struct vcn_hil_fw u = { (uintptr_t)fw, 0, 0 };
-        u.len = (uint32_t)fread(fw, 1, sizeof(fw), ff);
-        fclose(ff);
-        if (ioctl(fd, VCN_HIL_LOAD, &u)) { perror("load"); return 3; }
+    flags = job.codec >> 8;
+    job.codec &= 0xff;
+    if (!job.codec)
+        job.codec = JOB_H264;
+    quiet = job.pictures > 12;
+
+    mode = device_mode();
+    size = place_buffers(in, &job);
+    if (device_open(c, mode, argv[1], (uint32_t)size))
+        return 3;
+    if (size > c->bo_size) {
+        fprintf(stderr, "picture too large\n");
+        return 2;
     }
-    alarm(50);
-    if (fd < 0 || ioctl(fd, native ? VCN_HIL_BEGIN_NATIVE : VCN_HIL_BEGIN, &info)) { perror("vcn_hil"); return 3; }
-begin:
-    c->bo = mock ? calloc(1, info.bo_size) : mmap(NULL, info.bo_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, VCN_HIL_MMAP_BO);
-    if (c->bo == MAP_FAILED) { perror("mmap"); return 3; }
-    if (place(f, hdr[6], hdr[7] == 0x11, hdr[5]) > info.bo_size) { fprintf(stderr, "picture too large\n"); return 2; }
-    c->bo_va = base = info.gpu_addr;
-    c->bo_size = info.bo_size;
-    c->hw = !native && !mock; c->hw_rd = hrd; c->hw_wr = hwr; c->rd = mock ? ports_rd : rd; c->poll_limit = 1000;
-    if (mock) c->port = mport;
-    else if (!native) { c->port = hport; c->select = hselect; }
-    if (native) {
-        hwr(0x629, (uint32_t)RING); hwr(0x628, (uint32_t)(RING >> 32)); hwr(0x264, 0); hwr(0x265, 0);
-    } else {
-        for (i = 0; i < 300 && !(c->mmio[0x26f] & 2); i++) xt_run(c, 200000);
-        xt_run(c, 200000);
-        c->trace = fopen(argv[3], "w");
-        c->mmio[0x629] = (uint32_t)RING; c->mmio[0x628] = (uint32_t)(RING >> 32);
-        c->mmio[0x269] = 0x11010100 | 12;
+    mem.scaling = flags ? mem.message + 0x1000 : mem.probs;
+    move_buffers(c->bo_va);
+
+    start_ring(argv[3]);
+    if (!create_session(&job))
+        return 1;
+    if (job.codec == JOB_VP9 && load_vp9_tables(in))
+        return 2;
+    for (k = 0; k < job.pictures && !c->stop && load_picture(in, &job, &field); k++) {
+        if (field != 3)
+            memset(gpu_ptr(c, 0, mem.target), 0, job.target_size);
+        finished += (uint32_t)decode_picture(&job, k + 2);
+        complete += gpu_r32(c, 0, mem.feedback + 20); /* what the firmware reports */
+        if (mode == MODE_MOCK && c->trace)
+            fprintf(c->trace, "M  %08x\n", memory_sum());
+        if (field != 1 && !c->stop)
+            fwrite(gpu_ptr(c, 0, mem.target), 1, job.target_size, out);
     }
-    {
-        const uint32_t create[14] = { 40, 56, 1, 0, 0x1234, 0, 1, 40, 16, 0, hdr[7] ? hdr[7] : 7, 0, hdr[7] == 0x11 ? 8192 : hdr[1], hdr[7] == 0x11 ? 4352 : hdr[2] };
-        for (i = 0; i < 14; i++) m32(c, i * 4, create[i]);
-    }
-    cmd(c, 5, SESVA); cmd(c, 0, MSGVA);
-    if (!submit(c, 1)) return 1;
-    if (hdr[7] == 0x11) {                                    /* VP9: probability tables */
-        if (fread(buf, 1, 2304, f) != 2304) return 2;
-        for (i = 0; i < 2304; i += 4) w32(c, CTXVA + i, buf[i / 4]);
-    }
-    for (k = 0; k < hdr[6]; k++) {
-        if (fread(len, 4, 2, f) != 2) break;
-        field = len[1] >> 30;                                /* 1 first, 3 second field of a picture */
-        len[1] &= 0x3fffffffu;
-        if (len[0] > 0x1800 || len[1] > 0x600000) break;
-        if (fread(buf, 1, len[0], f) != len[0]) break;
-        for (i = 0; i < len[0]; i += 4) m32(c, i, buf[i / 4]);
-        if (fread(buf, 1, len[1], f) != len[1]) break;
-        for (i = 0; i < len[1]; i += 4) w32(c, BSVA + i, buf[i / 4]);
-        if (mock) {
-            const uint32_t *m = (uint32_t *)gpu_ptr(c, 0, MSGVA), *hevc = m;
-            for (i = 0; i < m[2]; i++) if (m[6 + i * 4] == 13) hevc = m + m[7 + i * 4] / 4;
-            ports_picture(hdr[7] ? hdr[7] : 7, gpu_ptr(c, 0, BSVA), len[1], hdr[1], hdr[2], hevc);
-        }
-        if (hdr[7] == 0x11) {
-            if (fread(buf, 1, 2560, f) != 2560) break;
-            for (i = 0; i < 2560; i += 4) m32(c, 0x2000 + i, buf[i / 4]);
-        } else
-            for (i = 0; i < 992; i += 4) m32(c, 0x2000 + i, 0x10101010);
-        for (i = 0; i < 64; i += 4) m32(c, 0x1800 + i, i < 8 ? 44 : 0);
-        if (field != 3) memset(gpu_ptr(c, 0, DTVA), 0, hdr[5]);
-        cmd(c, 5, SESVA); cmd(c, 0, MSGVA); cmd(c, 1, DPBVA); cmd(c, 0x206, CTXVA);
-        cmd(c, hdr[7] == 0x11 ? 4 : 0x204, MSGVA + (lists ? 0x1000 : 0x2000)); cmd(c, 3, MSGVA + 0x1800); cmd(c, 0x100, BSVA); cmd(c, 2, DTVA);
-        if (!getenv("NOCNTL")) iw(c, 0x506, 1);
-        ok += (uint32_t)submit(c, k + 2);
-        good += gpu_r32(c, 0, MSGVA + 0x1800 + 20);          /* what the firmware reports */
-        if (mock && c->trace) fprintf(c->trace, "M  %08x\n", memory_sum(c));
-        if (c->stop) break;
-        if (field != 1) fwrite(gpu_ptr(c, 0, DTVA), 1, hdr[5], o);
-    }
-    printf("%u of %u frames finished, %u complete\n", ok, hdr[6], good);
-    fclose(o);
-    if (c->trace) fclose(c->trace);
-    return ok != hdr[6];
+    printf("%u of %u frames finished, %u complete\n", finished, job.pictures, complete);
+    fclose(out);
+    if (c->trace)
+        fclose(c->trace);
+    return finished != job.pictures;
 }
