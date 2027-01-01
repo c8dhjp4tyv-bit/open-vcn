@@ -1,50 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* Rings, driver commands and decode messages.  The numbers are those of the
- * amdgpu kernel driver and Mesa. */
+/* Rings, driver commands and decode messages. */
+#include "driver.h"
 #include "encode.h"
-
-/* The driver writes to registers by their number in its own part of the space (the
- * *_INTERNAL_OFFSET of vcn_v2_0.c). */
-enum {
-    DRV_RBC_IB_VMID = 0x1e1,
-    DRV_RBC_IB_SIZE = 0x1e2,
-    DRV_CONTEXT_ID = 0x1fd,
-    DRV_GPCOM_VCPU_CMD = 0x503,
-    DRV_GPCOM_VCPU_DATA0 = 0x504,
-    DRV_GPCOM_VCPU_DATA1 = 0x505,
-    DRV_ENGINE_CNTL = 0x506,
-    DRV_GP_SCRATCH8 = 0x54a,
-    DRV_GP_SCRATCH10 = 0x54c,
-    DRV_RBC_IB_BAR_HIGH = 0x5a6,
-    DRV_RBC_IB_BAR_LOW = 0x5a7,
-    DRV_SCRATCH9 = 0xc01d,
-};
-
-/* Commands of the decode ring: from the kernel (bit 31), and from Mesa as RDECODE_CMD_*. */
-#define KMD_CMD 0x80000000u
-enum { KMD_FENCE = 0, KMD_TRAP = 1, KMD_WRITE_REG = 4, KMD_REG_READ_COND_WAIT = 6 };
-enum {
-    CMD_MSG_BUFFER = 0,
-    CMD_DPB_BUFFER = 1,
-    CMD_DECODING_TARGET_BUFFER = 2,
-    CMD_FEEDBACK_BUFFER = 3,
-    CMD_PROB_TBL_BUFFER = 4,
-    CMD_SESSION_CONTEXT_BUFFER = 5,
-    CMD_BITSTREAM_BUFFER = 0x100,
-    CMD_IT_SCALING_TABLE_BUFFER = 0x204,
-    CMD_CONTEXT_BUFFER = 0x206,
-    CMD_WRITE_MEMORY = 0x800,
-};
-/* VCN_ENC_CMD_* of the encode rings. */
-enum {
-    ENC_CMD_IB = 2,
-    ENC_CMD_FENCE = 3,
-    ENC_CMD_TRAP = 4,
-    ENC_CMD_REG_WRITE = 11,
-    ENC_CMD_REG_WAIT = 12
-};
-/* RDECODE_CODEC_* */
-enum { JOB_H264 = 7, JOB_HEVC = 0x10, JOB_VP9 = 0x11 };
 
 /* 16 KB cache windows at 0x60000000 + n * 16 MB.  The driver owns 0 to 2. */
 enum { WIN_RING = 3, WIN_IB = 4, WIN_DATA = 5 };

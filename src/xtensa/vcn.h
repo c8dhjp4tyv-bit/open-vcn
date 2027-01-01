@@ -14,8 +14,6 @@ typedef unsigned char u8;
 /* Engine register by the number used in the kernel's vcn_2_0_0_offset.h. */
 #define REG(r) MEM32(0x9feffe00u + ((r) << 2))
 
-/* UVD_GFX10_ADDR_CONFIG, in the part of the registers the driver uses. */
-
 static inline void memw(void) { __asm__ __volatile__("memw" ::: "memory"); }
 static inline void wr(u32 r, u32 v)
 {
