@@ -11,7 +11,7 @@
 
 ## Code
 
-- `clang-format -i src/xtensa/*.[ch]` gives the style: that of the kernel, but with 4 spaces.
+- `clang-format -i src/xtensa/*.[ch] emu/*.[ch]` gives the style: that of the kernel, but with 4 spaces.
 - One function reads the bits of a header, another writes the registers.
 - Every wait has an end. If the engine does not answer, do not go on as if it did.
 
