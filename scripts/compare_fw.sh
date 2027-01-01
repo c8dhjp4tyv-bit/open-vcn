@@ -14,13 +14,17 @@ compare() {
     local name; name=$tmp/$(basename "$1").$$
     for side in old new; do
         # without the reads, which depend on speed, and the addresses of the code
-        MOCK=1 "$run" "${!side}" "$1" "$name.t" /dev/null | tail -n 1 > "$name.$side"
-        if [ ! -s "$name.t" ]; then echo "FAILED: $1"; rm -f "$name".*; return; fi
+        if ! MOCK=1 "$run" "${!side}" "$1" "$name.t" /dev/null > "$name.log" || [ ! -s "$name.t" ]; then
+            echo "FAILED: $1"
+            rm -f "$name".*
+            return
+        fi
+        tail -n 1 "$name.log" > "$name.$side"
         sed -E '/^R /d; s/ ?(@|pc=)[0-9a-f]+//' "$name.t" >> "$name.$side"
         rm -f "$name.t"
     done
     if cmp -s "$name.old" "$name.new"; then echo "same: $1"; else echo "DIFFERENT: $1"; fi
-    rm -f "$name.old" "$name.new"
+    rm -f "$name.old" "$name.new" "$name.log"
 }
 export -f compare
 printf '%s\0' "$@" | xargs -0 -P "$(nproc)" -I{} bash -c 'compare "$1"' _ {} > "$tmp/result"
