@@ -10,14 +10,15 @@ are swapped here.  The instructions are the same.  Both give the same file.
 Other build systems set these in the environment:
   XTENSA_BIN  directory of the compiler
   FW_SRC      directory of the sources
+  FW_SOURCES  files to compile, if not all
   FW_BUILD    directory for temporary files
   FW_OUT      firmware file to write
-  VCNTOOL     vcntool that is already built
 """
 import os
 import struct
 import subprocess
 import sys
+import zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # Directory of the xtensa-linux-gnu tools; empty means PATH.
@@ -26,9 +27,12 @@ CC = os.path.join(TOOLCHAIN, "xtensa-linux-gnu-gcc")
 LD = os.path.join(TOOLCHAIN, "xtensa-linux-gnu-ld")
 
 BASE = 0x60000000
+UCODE_VERSION = 0x08118009  # ENC 1.24, DEC 8, revision 9 in the kernel log
+SOURCES = ("main.c engine.c h264.c hevc.c vp9.c encode.c enc_engine.c enc_color.c "
+           "h264_enc.c hevc_enc.c")
 # Jump tables are words in the middle of the code, which read_image() could not find.
-CFLAGS = ["-Os", "-Wall", "-ffreestanding", "-fno-builtin", "-fno-stack-protector", "-nostdlib", "-mabi=call0",
-          "-fno-jump-tables"]
+CFLAGS = ["-Os", "-Wall", "-ffreestanding", "-fno-builtin", "-fno-stack-protector",
+          "-nostdlib", "-mabi=call0", "-fno-jump-tables"]
 SMALL_DATA = (".byte", ".short", ".2byte", ".half", ".hword", ".ascii", ".string")
 
 
@@ -88,48 +92,44 @@ def read_image(path):
     return image
 
 
+def pack(image):
+    """Add the two headers: that of the file (struct common_firmware_header in the
+    kernel) and the 256 bytes in front of the code."""
+    payload = bytearray(0x100)
+    payload[:13] = b"OPEN VCN FW\r\n"
+    struct.pack_into("<I", payload, 0x10, 2)
+    struct.pack_into("<I", payload, 0x30, 1)
+    payload += image
+    header = struct.pack("<2I4H4I",
+                         0x100 + len(payload), 0x20,    # size of the file, of the header
+                         1, 0, 2, 0,                    # version of the header, of the IP
+                         UCODE_VERSION, len(payload), 0x100, zlib.crc32(payload))
+    return header.ljust(0x100, b"\0") + payload
+
+
 def main():
-    build = os.path.join(ROOT, "build", "idle") if os.environ.get("FW_SOURCES") else os.path.join(ROOT, "build")
-    build = os.environ.get("FW_BUILD", build)
-    os.makedirs(build, exist_ok=True)
-    elf = os.path.join(build, "fw.elf")
-    code = os.path.join(build, "fw_code.bin")
-    payload = os.path.join(build, "payload.bin")
-    out = os.environ.get("FW_OUT", os.path.join(ROOT, "out", "open_vcn.bin"))
+    sources = os.environ.get("FW_SOURCES", SOURCES).split()
     src = os.environ.get("FW_SRC", os.path.join(ROOT, "src", "xtensa"))
+    build = os.environ.get("FW_BUILD", os.path.join(ROOT, "build", "fw"))
+    out = os.environ.get("FW_OUT", os.path.join(ROOT, "out", "open_vcn.bin"))
+    os.makedirs(build, exist_ok=True)
+    os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
 
     plugin = None if is_little_endian() else build_plugin(build)
     objs = [os.path.join(build, "start.o")]
     run([CC, "-mabi=call0", "-c", os.path.join(src, "start.S"), "-o", objs[0]])
-    for name in os.environ.get("FW_SOURCES", "main.c engine.c h264.c hevc.c vp9.c encode.c enc_engine.c enc_color.c h264_enc.c hevc_enc.c").split():
+    for name in sources:
         objs.append(os.path.join(build, name[:-2] + ".o"))
         compile_file(os.path.join(src, name), objs[-1], plugin)
-    run([LD, "--no-warn-execstack", "--no-warn-rwx-segments", "-T", os.path.join(src, "link.ld"), "-o", elf, *objs])
+    elf = os.path.join(build, "fw.elf")
+    run([LD, "--no-warn-execstack", "--no-warn-rwx-segments",
+         "-T", os.path.join(src, "link.ld"), "-o", elf, *objs])
 
     image = read_image(elf)
-    with open(code, "wb") as f:
-        f.write(image)
-
-    header = bytearray(0x100)
-    ident = b"OPEN VCN FW\r\n"
-    header[:len(ident)] = ident
-    struct.pack_into("<I", header, 0x10, 2)
-    struct.pack_into("<I", header, 0x14, 0)
-    struct.pack_into("<I", header, 0x30, 1)
-
-    with open(payload, "wb") as f:
-        f.write(header)
-        f.write(image)
-
-    vcntool = os.environ.get("VCNTOOL")
-    if not vcntool:
-        vcntool = os.path.join(ROOT, "build", "vcntool")
-        if not os.path.exists(vcntool):
-            run(["make", "-C", ROOT, "build/vcntool"])
-    os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
-    run([vcntool, "pack", payload, out])
-    print(f"payload: {len(header) + len(image)} bytes, code: {len(image)} bytes")
+    with open(out, "wb") as f:
+        f.write(pack(image))
+    print(f"{out}: {len(image)} bytes of code")
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()
