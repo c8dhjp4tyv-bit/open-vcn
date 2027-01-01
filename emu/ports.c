@@ -13,7 +13,8 @@ static struct {
     uint32_t width, height;
     uint8_t nal[4096]; /* start of the current one, without escapes */
     uint32_t nal_len, bit;
-    uint32_t x, y; /* last HEVC block */
+    uint32_t x, y;        /* last HEVC block */
+    uint32_t end_at, end; /* where the slice at end_at ends, see slice_end() */
     struct {
         uint32_t value, range, end, at;
         int count;
@@ -75,7 +76,13 @@ static uint32_t get_ue(const uint8_t *p, uint32_t *bit)
     return n > 31 ? 0xffffffffu : (1u << n) - 1 + get(p, bit, n);
 }
 
+/* Offsets in rvcn_dec_message_hevc_t, as in hevc.c of the firmware. */
+enum { TILE_COLS = 33, TILE_ROWS = 34, COL_WIDTH = 36, ROW_HEIGHT = 74 };
+#define PPS_TILES   0x800
+#define PPS_UNIFORM 0x2000
+
 static uint32_t hevc8(uint32_t n) { return s.hevc[n >> 2] >> ((n & 3) * 8) & 255; }
+static uint32_t hevc16(uint32_t n) { return hevc8(n) | hevc8(n + 1) << 8; }
 
 /* Where the next slice begins, or the number of blocks when there is none. */
 static uint32_t next_slice(uint32_t blocks)
@@ -107,6 +114,48 @@ static uint32_t next_slice(uint32_t blocks)
         return get(nal, &bit, n);
     }
     return blocks;
+}
+
+/* The tile row or column that holds `at`: its first block and the one behind its last. */
+static void find_tile(uint32_t at, uint32_t total, uint32_t tiles, uint32_t sizes, uint32_t *from,
+                      uint32_t *to)
+{
+    uint32_t i;
+
+    *from = 0;
+    for (i = 1;; i++, *from = *to) {
+        if (i >= tiles)
+            *to = total;
+        else if (s.hevc[1] & PPS_UNIFORM)
+            *to = i * total / tiles;
+        else
+            *to = *from + hevc16(sizes + 2 * (i - 1)) + 1;
+        if (at < *to || i >= tiles)
+            return;
+    }
+}
+
+/* Position of a block in the order of decoding, which goes tile by tile. */
+static uint32_t tile_scan(uint32_t x, uint32_t y, uint32_t cols, uint32_t rows)
+{
+    uint32_t tiles = s.hevc[1] & PPS_TILES, left, right, top, bottom;
+
+    find_tile(x, cols, tiles ? hevc8(TILE_COLS) + 1 : 1, COL_WIDTH, &left, &right);
+    find_tile(y, rows, tiles ? hevc8(TILE_ROWS) + 1 : 1, ROW_HEIGHT, &top, &bottom);
+    return top * cols + left * (bottom - top) + (y - top) * (right - left) + x - left;
+}
+
+/* The same for the end of the current slice.  It is asked for after every block. */
+static uint32_t slice_end(uint32_t cols, uint32_t rows)
+{
+    uint32_t next;
+
+    if (s.end_at != s.at) {
+        next = next_slice(cols * rows);
+        s.end = next < cols * rows ? tile_scan(next % cols, next / cols, cols, rows) : cols * rows;
+        s.end_at = s.at;
+    }
+    return s.end;
 }
 
 static uint32_t get_bool(uint32_t p)
@@ -153,7 +202,7 @@ static uint32_t vp9_port(uint32_t p)
 
 uint32_t ports_move(struct vcn *c, uint32_t p, uint32_t in)
 {
-    uint32_t v, cols, size;
+    uint32_t v, cols, rows, size;
 
     (void)in;
     if (s.codec == JOB_VP9)
@@ -186,7 +235,8 @@ uint32_t ports_move(struct vcn *c, uint32_t p, uint32_t in)
     if (s.codec == JOB_HEVC && (p & 0xff) == 0xa) {
         size = 8u << (hevc8(13) + hevc8(14));
         cols = (s.width + size - 1) / size;
-        return s.y * cols + s.x + 1 == next_slice(cols * ((s.height + size - 1) / size));
+        rows = (s.height + size - 1) / size;
+        return tile_scan(s.x, s.y, cols, rows) + 1 == slice_end(cols, rows);
     }
     return 0;
 }
