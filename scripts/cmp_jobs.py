@@ -3,6 +3,7 @@
 """Compare decoded pictures with the checksums in the stream, or else with FFmpeg.
 
 usage: cmp_jobs.py <in.h264|in.h265|in.ivf> <file.job> <out.nv12>
+Exits with 1 when a picture is wrong, missing or too many.
 
 FFmpeg 9.0.2 gets some chroma samples wrong with 16x16 coding tree blocks.
 """
@@ -126,6 +127,10 @@ def main():
         total, wrong = compare_any_order(job, output, decode(stream, job))
     print(f"{job.width}x{job.height}: {total - len(wrong)}/{total} frames bit-exact",
           *wrong[:20])
+    if len(output) > job.pictures:
+        print(f"{len(output)} pictures instead of {job.pictures}")
+    if wrong or len(output) > job.pictures:
+        sys.exit(1)
 
 
 if __name__ == "__main__":
