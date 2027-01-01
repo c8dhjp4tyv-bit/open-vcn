@@ -83,13 +83,13 @@ enum {
 enum { STORE_PITCH = 1, STORE_HEIGHT = 2, STORE_LUMA_SIZE = 3, STORE_CHROMA_SIZE = 6 };
 
 /* Offsets in the context buffer. */
-#define CTX_BYTES    0x900u  /* default tables, then four contexts */
-#define CTX_MAP_A    0x2d00u /* segment numbers */
-#define CTX_MAP_B    0x4ad00u
-#define CTX_MOTION_A 0x92d00u
-#define CTX_MOTION_B 0x55ad00u
-#define CTX_LEFT     0xa22d00u
-#define CTX_SIZE     0xa5ad00u
+#define CTX_BYTES    0x900  /* default tables, then four contexts */
+#define CTX_MAP_A    0x2d00 /* segment numbers */
+#define CTX_MAP_B    0x4ad00
+#define CTX_MOTION_A 0x92d00
+#define CTX_MOTION_B 0x55ad00
+#define CTX_LEFT     0xa22d00
+#define CTX_SIZE     0xa5ad00
 
 /* What a frame needs to know about the one before, in the session buffer. */
 enum {
@@ -102,37 +102,36 @@ enum {
     S_MAP_VALID = 88,
     S_LAYOUTS = 92
 }; /* pitch and height in memory of each slot */
-#define SESSION_MAGIC         0x56503976u
+#define SESSION_MAGIC         0x56503976
 #define SIZE_BAD              0xffffffffu
 
-#define PORT_BOOL(p)          (((p) << 8) | 0xcu)
-#define PORT_PART(n)          (((n) << 6) | 4u) /* next n bytes of the frame */
-#define PORT_PART_END         0xdu
-#define PORT_TILE(start, end) (((end) << 20) | ((start) << 8) | 0xeu) /* in units of 8 pixels */
-#define PORT_ADAPT            9u                                      /* adapt the probabilities */
-#define SEPARATE_STORE        8u /* job flag: sizes of the store are in the message */
-#define SELECT                4u /* transform size per block */
+#define PORT_BOOL(p)          (((p) << 8) | 0xc)
+#define PORT_PART(n)          (((n) << 6) | 4) /* next n bytes of the frame */
+#define PORT_PART_END         0xd
+#define PORT_TILE(start, end) (((end) << 20) | ((start) << 8) | 0xe) /* in units of 8 pixels */
+#define PORT_ADAPT            9                                      /* adapt the probabilities */
+#define SEPARATE_STORE        8 /* job flag: sizes of the store are in the message */
+#define SELECT                4 /* transform size per block */
 
 static u32 table_at; /* probability table in a cache window */
 static u32 tx_mode, ref_mode;
 
-static u32 msg8(u32 n) { return (job.vp9[n >> 2] >> ((n & 3u) << 3)) & 255u; }
+static u32 msg8(u32 n) { return (job.vp9[n >> 2] >> ((n & 3) << 3)) & 255; }
 static u32 flags(void) { return job.vp9[0]; }
 static u32 intra(void) { return !(flags() & F_INTER) || (flags() & F_INTRA_ONLY); }
 static u32 lossless(void) { return !(msg8(BASE_Q) | msg8(Y_DC) | msg8(UV_AC) | msg8(UV_DC)); }
 static u32 independent(void) { return intra() || (flags() & F_RESILIENT); }
-static u32 context(void) { return independent() ? 0u : msg8(CONTEXT) & 3u; }
+static u32 context(void) { return independent() ? 0 : msg8(CONTEXT) & 3; }
 
 /* Bytes in front of the compressed header; too many when they do not fit. */
 static u32 skipped(void)
 {
-    u32 offset = (flags() & F_NOT_AT_START) ? job.vp9[OFFSET / 4] : 0u,
-        header = job.vp9[HEADER / 4];
+    u32 offset = (flags() & F_NOT_AT_START) ? job.vp9[OFFSET / 4] : 0, header = job.vp9[HEADER / 4];
 
     return offset >= job.bs_size || header >= job.bs_size - offset ? job.bs_size : offset + header;
 }
 
-static u32 bit(void) { return vcpu_port(PORT_BOOL(128u), 0); }
+static u32 bit(void) { return vcpu_port(PORT_BOOL(128), 0); }
 
 static u32 literal(u32 n)
 {
@@ -152,24 +151,24 @@ static u32 difference(void)
     if (!bit())
         v = literal(4);
     else if (!bit())
-        v = literal(4) + 16u;
+        v = literal(4) + 16;
     else if (!bit())
-        v = literal(5) + 32u;
+        v = literal(5) + 32;
     else {
         v = literal(7);
-        v = v < 65u ? v + 64u : (v << 1) - 1u + bit();
+        v = v < 65 ? v + 64 : (v << 1) - 1 + bit();
     }
-    if (v < 20u)
-        return 6u + 13u * v;
-    v -= 20u;
-    v = v < 6u ? v : v + 1u + (v - 6u) / 12u;
-    return v > 252u ? 252u : v; /* the last entry of the table is there twice */
+    if (v < 20)
+        return 6 + 13 * v;
+    v -= 20;
+    v = v < 6 ? v : v + 1 + (v - 6) / 12;
+    return v > 252 ? 252 : v; /* the last entry of the table is there twice */
 }
 
 static void read_differences(u32 at, u32 n)
 {
     for (; n; n--, at++) {
-        if (vcpu_port(PORT_BOOL(252u), 0))
+        if (vcpu_port(PORT_BOOL(252), 0))
             MEM8(table_at + at) = (u8)difference();
     }
 }
@@ -179,23 +178,23 @@ static void read_mv(u32 at, u32 mask, u32 first_bit, u32 n)
     u32 k;
 
     for (; n; n--, at++, first_bit++) {
-        if (!vcpu_port(PORT_BOOL(252u), 0))
+        if (!vcpu_port(PORT_BOOL(252), 0))
             continue;
-        MEM8(table_at + at) = (u8)((literal(7) << 1) | 1u);
+        MEM8(table_at + at) = (u8)((literal(7) << 1) | 1);
         k = table_at + mask + (first_bit >> 3);
-        MEM8(k) = (u8)(MEM8(k) | (1u << (first_bit & 7u)));
+        MEM8(k) = (u8)(MEM8(k) | (1u << (first_bit & 7)));
     }
 }
 
 static void read_coefficients(u32 size)
 {
-    u32 i, k, at = P_COEF + size * 432u;
+    u32 i, k, at = P_COEF + size * 432;
 
     if (!bit())
         return;
-    for (i = 0; i < 4u; i++) {
-        for (k = 0; k < 6u; k++, at += 18u)
-            read_differences(at, k ? 18u : 9u);
+    for (i = 0; i < 4; i++) {
+        for (k = 0; k < 6; k++, at += 18)
+            read_differences(at, k ? 18 : 9);
     }
 }
 
@@ -208,7 +207,7 @@ static void read_compressed_header(void)
     ref_mode = 0;
     if (!lossless()) {
         tx_mode = literal(2);
-        if (tx_mode == 3u)
+        if (tx_mode == 3)
             tx_mode += bit();
     }
     if (tx_mode == SELECT) {
@@ -216,45 +215,45 @@ static void read_compressed_header(void)
         read_differences(P_TX16, 4);
         read_differences(P_TX32, 6);
     }
-    max_size = tx_mode > 3u ? 3u : tx_mode;
+    max_size = tx_mode > 3 ? 3 : tx_mode;
     for (i = 0; i <= max_size; i++)
         read_coefficients(i);
     read_differences(P_SKIP, 3);
     if (intra())
         return;
     read_differences(P_INTER_MODE, 21);
-    if (msg8(INTERP) == 4u)
+    if (msg8(INTERP) == 4)
         read_differences(P_INTERP, 8);
     read_differences(P_INTRA_INTER, 4);
-    comp = msg8(SIGN_BIAS) != msg8(SIGN_BIAS + 1u) || msg8(SIGN_BIAS) != msg8(SIGN_BIAS + 2u);
+    comp = msg8(SIGN_BIAS) != msg8(SIGN_BIAS + 1) || msg8(SIGN_BIAS) != msg8(SIGN_BIAS + 2);
     if (comp && bit())
-        ref_mode = 1u + bit();
-    if (ref_mode == 2u)
+        ref_mode = 1 + bit();
+    if (ref_mode == 2)
         read_differences(P_COMP_INTER, 5);
-    if (ref_mode != 1u)
+    if (ref_mode != 1)
         read_differences(P_SINGLE_REF, 10);
-    if (ref_mode != 0u)
+    if (ref_mode != 0)
         read_differences(P_COMP_REF, 5);
     read_differences(P_Y_MODE, 36);
     read_differences(P_PARTITION, 48);
     read_mv(P_JOINTS, M_JOINTS, 0, 3);
-    for (i = 0; i < 2u; i++) {
+    for (i = 0; i < 2; i++) {
         k = P_MV + i * P_MV_BYTES;
         read_mv(k, M_SIGN + i, 0, 1);
-        read_mv(k + 1u, M_CLASSES + 2u * i, 0, 10);
-        read_mv(k + 11u, M_CLASS0 + i, 0, 1);
-        read_mv(k + 12u, M_BITS + 2u * i, 0, 10);
+        read_mv(k + 1, M_CLASSES + 2 * i, 0, 10);
+        read_mv(k + 11, M_CLASS0 + i, 0, 1);
+        read_mv(k + 12, M_BITS + 2 * i, 0, 10);
     }
-    for (i = 0; i < 2u; i++) {
+    for (i = 0; i < 2; i++) {
         k = P_MV + i * P_MV_BYTES;
-        read_mv(k + 22u, M_CLASS0_FP + i, 0, 6);
-        read_mv(k + 28u, M_FP + i, 0, 3);
+        read_mv(k + 22, M_CLASS0_FP + i, 0, 6);
+        read_mv(k + 28, M_FP + i, 0, 3);
     }
     if (flags() & F_HIGH_PRECISION) {
-        for (i = 0; i < 2u; i++) {
+        for (i = 0; i < 2; i++) {
             k = P_MV + i * P_MV_BYTES;
-            read_mv(k + 31u, M_CLASS0_HP + i, 0, 1);
-            read_mv(k + 32u, M_HP + i, 0, 1);
+            read_mv(k + 31, M_CLASS0_HP + i, 0, 1);
+            read_mv(k + 32, M_HP + i, 0, 1);
         }
     }
 }
@@ -270,28 +269,28 @@ static void copy_table(u32 table_reg, u32 offset, u32 to_memory)
     wr(MDM_DMA_CTL, MDM_BYPASS);
     (void)wait_set(MDM_DMA_CTL, MDM_BYPASS);
     wr(to_memory ? VCN_CTX_WRITE_OFFSET0 : VCN_CTX_READ_OFFSET0, offset);
-    wr(to_memory ? VCN_CTX_WRITE_SIZE : VCN_CTX_READ_SIZE, 0xffu);
+    wr(to_memory ? VCN_CTX_WRITE_SIZE : VCN_CTX_READ_SIZE, 0xff);
     wr(VCN_TABLE_COPY_340, 0);
-    wr(VCN_TABLE_COPY_341, table_reg == T_SEGMENTS ? 0x701u : 0x1f09u);
-    wr(VCN_TABLE_COPY_342, to_memory ? 0x58015u : 0x18015u);
-    for (n = 0; n < 200000u && rd(VCN_MEM_BUSY); n++)
+    wr(VCN_TABLE_COPY_341, table_reg == T_SEGMENTS ? 0x701 : 0x1f09);
+    wr(VCN_TABLE_COPY_342, to_memory ? 0x58015 : 0x18015);
+    for (n = 0; n < 200000 && rd(VCN_MEM_BUSY); n++)
         ;
     wr(MDM_DMA_CTL, 0);
 }
 
 static void reset_contexts(void)
 {
-    u32 all = !(flags() & F_INTER) || (flags() & F_RESILIENT) || msg8(RESET) == 3u, i;
+    u32 all = !(flags() & F_INTER) || (flags() & F_RESILIENT) || msg8(RESET) == 3, i;
 
-    if (!independent() || (!all && msg8(RESET) != 2u))
+    if (!independent() || (!all && msg8(RESET) != 2))
         return;
-    wr(VCN_LINE_B_SIZE(5), 0x2606u);
-    wr(VCN_SAMPLE_FORMAT_3A9, 0x5423u);
+    wr(VCN_LINE_B_SIZE(5), 0x2606);
+    wr(VCN_SAMPLE_FORMAT_3A9, 0x5423);
     copy_table(T_COPY, 0, 0);
-    wr(VCN_SAMPLE_FORMAT_3AB, 0x5422u);
-    for (i = 0; i < 4u; i++) {
-        if (all || i == (msg8(CONTEXT) & 3u))
-            copy_table(T_COPY, CTX_BYTES * (1u + i), 1);
+    wr(VCN_SAMPLE_FORMAT_3AB, 0x5422);
+    for (i = 0; i < 4; i++) {
+        if (all || i == (msg8(CONTEXT) & 3))
+            copy_table(T_COPY, CTX_BYTES * (1 + i), 1);
     }
 }
 
@@ -315,17 +314,17 @@ static void begin_picture(const struct frame *f)
 
     begin_common(CODEC_VP9, SUVD_ALL & ~CLOCKS);
     setup_surfaces();
-    for (i = 0; i < 5u; i++)
+    for (i = 0; i < 5; i++)
         set_base(ctx_users[i], job.ctx.lo, job.ctx.hi);
     wr(MDM_DMA_CTL, 0);
-    wr(VCN_SOURCE_PITCH, 0x7bu);
+    wr(VCN_SOURCE_PITCH, 0x7b);
     wr(VCN_EVENT_ENABLE, EVENT_SLICE_DONE);
     if (f->deep) {
         wr(VCN_RECON_LAYOUT, layout() | LAYOUT_16_BIT);
-        wr(VCN_SOURCE_LAYOUT, 0x10800f0u);
+        wr(VCN_SOURCE_LAYOUT, 0x10800f0);
     }
-    wr(VCN_PARSER_CTRL, 0xff4029u);
-    enable_picture_units(CODEC_VP9, CODEC_VP9, (f->deep ? 0x50000000u : 0u) | CODEC_VP9);
+    wr(VCN_PARSER_CTRL, 0xff4029);
+    enable_picture_units(CODEC_VP9, CODEC_VP9, (f->deep ? 0x50000000 : 0) | CODEC_VP9);
     wr(UVD_JOB_DONE, 0);
     clocks_ready();
     start_reader();
@@ -417,21 +416,21 @@ static void setup_line_buffers(u32 cols)
         { VCN_LINE_C(5), 0x20001640 },  { VCN_LINE_C(6), 0x20001600 },
         { VCN_LINE_C_SIZE(1), 0x2006 }, { VCN_BUFFER_CTRL, 0x20002 },
     };
-    u32 i, n = cols * 8u;
+    u32 i, n = cols * 8;
 
     for (i = 0; i < sizeof(fixed) / sizeof(fixed[0]); i++)
         wr(fixed[i][0], fixed[i][1]);
-    for (i = 0; job.width > 4096u && i < sizeof(wide) / sizeof(wide[0]); i++)
+    for (i = 0; job.width > 4096 && i < sizeof(wide) / sizeof(wide[0]); i++)
         wr(wide[i][0], wide[i][1]);
-    wr(VCN_LINE_D_SIZE(2), (n << 4) | 6u);
-    wr(VCN_LINE_D(3), 0x4000c00u + n);
-    wr(VCN_LINE_D_SIZE(3), (n << 4) | 6u);
+    wr(VCN_LINE_D_SIZE(2), (n << 4) | 6);
+    wr(VCN_LINE_D(3), 0x4000c00 + n);
+    wr(VCN_LINE_D_SIZE(3), (n << 4) | 6);
     wr(VCN_BUFFER_INDEX, VCN_LINE_F(1));
-    wr(VCN_BUFFER_DATA, 0x10010c00u + n * 2u);
+    wr(VCN_BUFFER_DATA, 0x10010c00 + n * 2);
     wr(VCN_BUFFER_INDEX, VCN_LINE_F(2));
-    wr(VCN_BUFFER_DATA, 0x8011000u + n * 2u);
+    wr(VCN_BUFFER_DATA, 0x8011000 + n * 2);
     wr(VCN_BUFFER_INDEX, VCN_LINE_F(3));
-    wr(VCN_BUFFER_DATA, 0x8011100u + n * 2u);
+    wr(VCN_BUFFER_DATA, 0x8011100 + n * 2);
 }
 
 /* Loop filter levels, five per register: per segment one for intra blocks and
@@ -440,13 +439,13 @@ static void setup_filter(void)
 {
     u32 v = msg8(LEVEL) | (msg8(SHARPNESS) << 8), shift = 24, r = VCN_VP9_FILTER_LEVELS, seg, i;
 
-    for (seg = 0; seg < 8u; seg++) {
-        for (i = 0; i < 8u; i++) {
-            if (i == 1u)
+    for (seg = 0; seg < 8; seg++) {
+        for (i = 0; i < 8; i++) {
+            if (i == 1)
                 continue;
-            v |= (msg8(LEVELS + seg * 8u + i) & 63u) << shift;
-            shift += 6u;
-            if (shift == 30u) {
+            v |= (msg8(LEVELS + seg * 8 + i) & 63) << shift;
+            shift += 6;
+            if (shift == 30) {
                 wr(r++, v);
                 v = shift = 0;
             }
@@ -463,20 +462,20 @@ static void setup_tiles(const struct frame *f)
 {
     u32 x, y, n = 0, x0, x1, y0, y1;
 
-    wr(VCN_TILE_INDEX, 0x24u);
+    wr(VCN_TILE_INDEX, 0x24);
     for (y = 0; y < 1u << f->tile_rows; y++) {
         y0 = tile_start(y, f->tile_rows, f->rows);
-        y1 = tile_start(y + 1u, f->tile_rows, f->rows);
+        y1 = tile_start(y + 1, f->tile_rows, f->rows);
         if (y0 == y1)
             continue; /* more tile rows than blocks */
         y1--;
         for (x = 0; x < 1u << f->tile_cols; x++) {
             x0 = tile_start(x, f->tile_cols, f->cols);
-            x1 = tile_start(x + 1u, f->tile_cols, f->cols) - 1u;
-            wr(VCN_TILE_DATA, (y0 * 0x1010000u) | (x0 * 0x101u));
-            wr(VCN_TILE_DATA, (y1 * 0x1010000u) | (x1 * 0x101u));
-            if ((++n & 3u) == 0u)
-                wr(VCN_TILE_INDEX, 0x24u | ((n >> 2) << 24));
+            x1 = tile_start(x + 1, f->tile_cols, f->cols) - 1;
+            wr(VCN_TILE_DATA, (y0 * 0x1010000) | (x0 * 0x101));
+            wr(VCN_TILE_DATA, (y1 * 0x1010000) | (x1 * 0x101));
+            if ((++n & 3) == 0)
+                wr(VCN_TILE_INDEX, 0x24 | ((n >> 2) << 24));
         }
     }
 }
@@ -487,43 +486,43 @@ static void setup_references(const struct frame *f)
     u32 i;
 
     ref_table(REF_TABLE_OFFSETS, 0);
-    for (i = 0; i < 3u; i++) {
+    for (i = 0; i < 3; i++) {
         wr(VCN_REF_TABLE_DATA, msg8(REFS + i) * f->size);
-        wr(VCN_REF_SIZE_INDEX, 1u + 3u * i);
+        wr(VCN_REF_SIZE_INDEX, 1 + 3 * i);
         wr(VCN_REF_SIZE_DATA, (job.height << 16) | job.width);
-        wr(VCN_REF_SIZE_INDEX, 2u + 3u * i);
+        wr(VCN_REF_SIZE_INDEX, 2 + 3 * i);
         wr(VCN_REF_SIZE_DATA, (f->height << 16) | f->stride);
-        wr(VCN_REF_SIZE_INDEX, 3u + 3u * i);
-        wr(VCN_REF_SIZE_DATA, 0x40004000u); /* scale 1:1 */
+        wr(VCN_REF_SIZE_INDEX, 3 + 3 * i);
+        wr(VCN_REF_SIZE_DATA, 0x40004000); /* scale 1:1 */
     }
 }
 
 static u32 frame_mode(u32 last, u32 have_map)
 {
-    u32 v = 8u | VP9_FRAME_TX_MODE(tx_mode) | VP9_FRAME_INTERPOLATION(msg8(INTERP)), bias = 0, i,
+    u32 v = 8 | VP9_FRAME_TX_MODE(tx_mode) | VP9_FRAME_INTERPOLATION(msg8(INTERP)), bias = 0, i,
         fixed, first, second;
 
-    v |= (flags() & F_INTER) ? VP9_FRAME_INTER : 0u;
-    v |= (flags() & F_INTRA_ONLY) ? VP9_FRAME_INTRA_ONLY : 0u;
-    v |= (last & (F_INTER << 16)) ? VP9_FRAME_LAST_INTER : 0u;
-    v |= (flags() & F_PARALLEL) ? VP9_FRAME_PARALLEL : 0u;
-    v |= (flags() & F_HIGH_PRECISION) ? VP9_FRAME_HIGH_PRECISION : 0u;
-    v |= (flags() & F_RESILIENT) ? VP9_FRAME_RESILIENT : 0u;
+    v |= (flags() & F_INTER) ? VP9_FRAME_INTER : 0;
+    v |= (flags() & F_INTRA_ONLY) ? VP9_FRAME_INTRA_ONLY : 0;
+    v |= (last & (F_INTER << 16)) ? VP9_FRAME_LAST_INTER : 0;
+    v |= (flags() & F_PARALLEL) ? VP9_FRAME_PARALLEL : 0;
+    v |= (flags() & F_HIGH_PRECISION) ? VP9_FRAME_HIGH_PRECISION : 0;
+    v |= (flags() & F_RESILIENT) ? VP9_FRAME_RESILIENT : 0;
     if (flags() & F_SEGMENTS) {
         v |= VP9_FRAME_SEGMENTS;
-        v |= (flags() & F_SEG_MAP) ? VP9_FRAME_SEGMENT_MAP : 0u;
-        v |= (flags() & F_SEG_TEMPORAL) ? VP9_FRAME_SEGMENT_TEMPORAL : 0u;
+        v |= (flags() & F_SEG_MAP) ? VP9_FRAME_SEGMENT_MAP : 0;
+        v |= (flags() & F_SEG_TEMPORAL) ? VP9_FRAME_SEGMENT_TEMPORAL : 0;
     }
-    v |= have_map ? VP9_FRAME_HAVE_MAP : 0u;
-    for (i = 0; i < 3u; i++)
-        bias |= (msg8(SIGN_BIAS + i) & 1u) << i;
-    if (!intra() && bias != 0u && bias != 7u) {
+    v |= have_map ? VP9_FRAME_HAVE_MAP : 0;
+    for (i = 0; i < 3; i++)
+        bias |= (msg8(SIGN_BIAS + i) & 1) << i;
+    if (!intra() && bias != 0 && bias != 7) {
         /* the reference with the odd direction is in every compound pair */
-        fixed = msg8(SIGN_BIAS) == msg8(SIGN_BIAS + 1u)   ? 3u
-                : msg8(SIGN_BIAS) == msg8(SIGN_BIAS + 2u) ? 2u
-                                                          : 1u;
-        first = fixed == 1u ? 2u : 1u;
-        second = fixed == 3u ? 2u : 3u;
+        fixed = msg8(SIGN_BIAS) == msg8(SIGN_BIAS + 1)   ? 3
+                : msg8(SIGN_BIAS) == msg8(SIGN_BIAS + 2) ? 2
+                                                         : 1;
+        first = fixed == 1 ? 2 : 1;
+        second = fixed == 3 ? 2 : 3;
         v |= VP9_FRAME_REFERENCE_MODE(ref_mode) | VP9_FRAME_COMPOUND_FIRST(first) |
              VP9_FRAME_COMPOUND_SECOND(second) | VP9_FRAME_COMPOUND_FIXED(fixed);
     }
@@ -533,42 +532,42 @@ static u32 frame_mode(u32 last, u32 have_map)
 /* Size, quantizer and the header for the parser. */
 static void setup_header(const struct frame *f, u32 last, u32 have_map)
 {
-    u32 w = job.width, h = job.height, depth = f->deep ? 2u : 0u, inter = flags() & F_INTER;
-    u32 w8 = (w + 7u) >> 3, h4 = ((h + 7u) >> 3) << 1;
+    u32 w = job.width, h = job.height, depth = f->deep ? 2 : 0, inter = flags() & F_INTER;
+    u32 w8 = (w + 7) >> 3, h4 = ((h + 7) >> 3) << 1;
 
     setup_filter();
     wr(VCN_PARSER_SIZE, (h4 << 18) | (w8 << 3));
     wr(VCN_VP9_FRAME, frame_mode(last, have_map));
     wr(VCN_VP9_QUANT, VP9_QUANT_BASE(msg8(BASE_Q)) | VP9_QUANT_DEPTH(depth) |
-                          (lossless() ? VP9_QUANT_LOSSLESS : 0u));
-    wr(VCN_RESIDUAL_SIZE, (h4 << 18) | (w8 << 3) | (f->deep ? 0x4000u : 0u));
-    wr(VCN_RESIDUAL_SLICE, inter ? 2u : 0u);
-    wr(VCN_RESIDUAL_FORMAT, depth | ((msg8(Y_DC) & 31u) << 16) | ((msg8(UV_DC) & 31u) << 21) |
-                                ((msg8(UV_AC) & 31u) << 26) | (lossless() << 31));
+                          (lossless() ? VP9_QUANT_LOSSLESS : 0));
+    wr(VCN_RESIDUAL_SIZE, (h4 << 18) | (w8 << 3) | (f->deep ? 0x4000 : 0));
+    wr(VCN_RESIDUAL_SLICE, inter ? 2 : 0);
+    wr(VCN_RESIDUAL_FORMAT, depth | ((msg8(Y_DC) & 31) << 16) | ((msg8(UV_DC) & 31) << 21) |
+                                ((msg8(UV_AC) & 31) << 26) | (lossless() << 31));
     wr(VCN_INTER_BLOCKS, (h << 14) | w);
     wr(VCN_INTER_SIZE, (h << 13) | w);
-    wr(VCN_INTER_MODE, depth * 0x5000000u);
+    wr(VCN_INTER_MODE, depth * 0x5000000);
     set_filter_size(w8, h4);
     wr(VCN_DEBLOCK_BLOCKS,
-       DEBLOCK_LOG2_TBS(3u) | DEBLOCK_LOG2_CTB(2u) | DEBLOCK_ROWS(f->rows) | DEBLOCK_COLS(f->cols));
+       DEBLOCK_LOG2_TBS(3) | DEBLOCK_LOG2_CTB(2) | DEBLOCK_ROWS(f->rows) | DEBLOCK_COLS(f->cols));
 }
 
 static void setup_inter(u32 inter, u32 prev)
 {
     u32 bias = 0, i;
 
-    for (i = 0; i < 3u; i++)
-        bias |= (msg8(SIGN_BIAS + i) & 1u) << i;
+    for (i = 0; i < 3; i++)
+        bias |= (msg8(SIGN_BIAS + i) & 1) << i;
     wr(VCN_REF_SIZE_INDEX, 0);
     wr(VCN_REF_SIZE_DATA, 4u | (inter ? 1u : 0u) | ((flags() & F_HIGH_PRECISION) ? 0x10u : 0u) |
-                              (prev ? 0x20u : 0u) | (inter ? bias << 9 : 0u));
-    wr(VCN_SAMPLE_FORMAT_3A9, 0x5423u);
+                              (prev ? 0x20 : 0) | (inter ? bias << 9 : 0));
+    wr(VCN_SAMPLE_FORMAT_3A9, 0x5423);
 }
 
 /* The probabilities of the saved context, the differences from the header, segments. */
 static void load_tables(void)
 {
-    copy_table(T_OLD, CTX_BYTES * (1u + context()), 0);
+    copy_table(T_OLD, CTX_BYTES * (1 + context()), 0);
     set_base(VCN_BASE_CTX_5F5, job.scaling.lo, job.scaling.hi);
     copy_table(T_NEW, 0, 0);
     if (flags() & F_SEGMENTS)
@@ -578,33 +577,33 @@ static void load_tables(void)
 /* Segment numbers and motion are needed again for the next frame: two buffers take turns. */
 static void setup_stores(const struct frame *f, u32 odd, u32 odd_map, u32 span)
 {
-    u32 row = (f->cols * 64u + 255u) & ~255u;
+    u32 row = (f->cols * 64 + 255) & ~255;
 
     if (flags() & F_SEGMENTS) {
         wr(VCN_CTX_READ_OFFSET1, odd_map ? CTX_MAP_B : CTX_MAP_A);  /* read */
         wr(VCN_CTX_WRITE_OFFSET1, odd_map ? CTX_MAP_A : CTX_MAP_B); /* write */
-        wr(VCN_CTX_WRITE_SIZE, span & ~0x7ffu);
-        wr(VCN_CTX_READ_SIZE, span & ~0x7ffu);
+        wr(VCN_CTX_WRITE_SIZE, span & ~0x7ff);
+        wr(VCN_CTX_READ_SIZE, span & ~0x7ff);
     }
 
     /* motion vectors of this frame and of the last one */
     wr(VCN_MOTION_WRITE_OFFSET, odd ? CTX_MOTION_A : CTX_MOTION_B);
-    wr(VCN_MOTION_WRITE_ROW, row - 1u);
+    wr(VCN_MOTION_WRITE_ROW, row - 1);
     wr(VCN_MOTION_READ_OFFSET, odd ? CTX_MOTION_B : CTX_MOTION_A);
-    wr(VCN_MOTION_READ_ROW, (row >> 3) - 1u);
+    wr(VCN_MOTION_READ_ROW, (row >> 3) - 1);
 }
 
 static void setup_picture(const struct frame *f, u32 last, u32 odd, u32 odd_map, u32 have_map)
 {
     u32 cur = msg8(CUR_SLOT), inter = flags() & F_INTER, prev = flags() & F_PREV_MVS;
-    u32 span = (((f->cols + 7u) >> 3 << 24) - 0x10000u) | 0x7ffu;
+    u32 span = (((f->cols + 7) >> 3 << 24) - 0x10000) | 0x7ff;
 
     setup_line_buffers(f->cols);
-    wr(VCN_SAMPLE_FORMAT_3AA, f->deep ? 0x8320bu : 0x300bu);
-    wr(VCN_SAMPLE_FORMAT_39F, f->deep ? 0x8320bu : 0x300bu);
+    wr(VCN_SAMPLE_FORMAT_3AA, f->deep ? 0x8320b : 0x300b);
+    wr(VCN_SAMPLE_FORMAT_39F, f->deep ? 0x8320b : 0x300b);
     wr(VCN_DPB_LUMA_OFFSET, cur * f->size);
     wr(VCN_DPB_CHROMA_OFFSET, cur * f->size + f->luma);
-    wr(VCN_DPB_PITCH, (((f->stride >> 1) - 1u) << 16) | (f->stride - 1u));
+    wr(VCN_DPB_PITCH, (((f->stride >> 1) - 1) << 16) | (f->stride - 1));
     setup_header(f, last, have_map);
     setup_tiles(f);
     setup_inter(inter, prev);
@@ -612,15 +611,15 @@ static void setup_picture(const struct frame *f, u32 last, u32 odd, u32 odd_map,
         setup_references(f);
 
     load_tables();
-    wr(VCN_LINE_B(5), 0x4000288u);
+    wr(VCN_LINE_B(5), 0x4000288);
     setup_stores(f, odd, odd_map, span);
 
-    wr(VCN_SAMPLE_FORMAT_3A9, f->deep ? 0x2680823u : 0x2600823u);
-    wr(VCN_SAMPLE_FORMAT_3AB, f->deep ? 0x2580422u : 0x2500422u);
+    wr(VCN_SAMPLE_FORMAT_3A9, f->deep ? 0x2680823 : 0x2600823);
+    wr(VCN_SAMPLE_FORMAT_3AB, f->deep ? 0x2580422 : 0x2500422);
     wr(MDM_DMA_CTL, MDM_VP9_DEC_MODE);
-    wr(VCN_MV_VP9_FRAME, (used_tiles(f) << 13) | 8u | (inter ? 1u : 0u) |
-                             ((flags() & F_SEGMENTS) ? 2u : 0u) | (have_map ? 4u : 0u) |
-                             (inter && prev ? 0x10u : 0u));
+    wr(VCN_MV_VP9_FRAME, (used_tiles(f) << 13) | 8 | (inter ? 1 : 0) |
+                             ((flags() & F_SEGMENTS) ? 2 : 0) | (have_map ? 4 : 0) |
+                             (inter && prev ? 0x10 : 0));
     set_base(VCN_BASE_CTX_5F1, job.ctx.lo, job.ctx.hi);
     set_base(VCN_BASE_CTX_5F5, job.ctx.lo, job.ctx.hi);
     wr(VCN_CTX_WRITE_OFFSET0, CTX_LEFT);
@@ -636,25 +635,25 @@ struct tile {
 /* The port that starts a block names its place and its neighbours. */
 static u32 block_port(const struct frame *f, const struct tile *t, u32 x, u32 y, u32 count)
 {
-    u32 last = x == t->x1 && y == t->y1, port = PORT_START_BLOCK | BLOCK_NUMBER(count & 1u);
-    u32 next_y = x == t->x1 ? y + 1u : y;
+    u32 last = x == t->x1 && y == t->y1, port = PORT_START_BLOCK | BLOCK_NUMBER(count & 1);
+    u32 next_y = x == t->x1 ? y + 1 : y;
 
-    port |= y == t->y0 ? BLOCK_TILE_TOP : 0u;
-    port |= y == t->y1 ? BLOCK_TILE_BOTTOM : 0u;
+    port |= y == t->y0 ? BLOCK_TILE_TOP : 0;
+    port |= y == t->y1 ? BLOCK_TILE_BOTTOM : 0;
     if (last) {
-        port |= 0x1000u;
-        port |= x + 1u == f->cols && y + 1u == f->rows ? 0x2000u : 0u;
-        next_y = x + 1u != f->cols ? t->y0 : y + 1u == f->rows ? 0u : y + 1u;
+        port |= 0x1000;
+        port |= x + 1 == f->cols && y + 1 == f->rows ? 0x2000 : 0;
+        next_y = x + 1 != f->cols ? t->y0 : y + 1 == f->rows ? 0 : y + 1;
     }
-    port |= next_y ? BLOCK_NEXT_BELOW : 0u;
-    port |= x > t->x0 ? BLOCK_HAS_LEFT : 0u;
-    port |= y ? BLOCK_HAS_ABOVE : 0u;
-    port |= y && x > t->x0 ? BLOCK_HAS_ABOVE_LEFT : 0u;
-    port |= x == 0u ? BLOCK_PICTURE_LEFT : 0u;
-    port |= y == 0u ? BLOCK_PICTURE_TOP : 0u;
-    port |= x == t->x1 && x + 1u != f->cols ? BLOCK_BEFORE_TILE : 0u;
-    port |= x == t->x0 && x ? BLOCK_AFTER_TILE : 0u;
-    port |= x == t->x0 && y == t->y0 ? BLOCK_TILE_START | BLOCK_SLICE_START : 0u;
+    port |= next_y ? BLOCK_NEXT_BELOW : 0;
+    port |= x > t->x0 ? BLOCK_HAS_LEFT : 0;
+    port |= y ? BLOCK_HAS_ABOVE : 0;
+    port |= y && x > t->x0 ? BLOCK_HAS_ABOVE_LEFT : 0;
+    port |= x == 0 ? BLOCK_PICTURE_LEFT : 0;
+    port |= y == 0 ? BLOCK_PICTURE_TOP : 0;
+    port |= x == t->x1 && x + 1 != f->cols ? BLOCK_BEFORE_TILE : 0;
+    port |= x == t->x0 && x ? BLOCK_AFTER_TILE : 0;
+    port |= x == t->x0 && y == t->y0 ? BLOCK_TILE_START | BLOCK_SLICE_START : 0;
     return port;
 }
 
@@ -664,7 +663,7 @@ static int decode_tile(const struct frame *f, const struct tile *t, u32 after, u
 
     for (y = t->y0; y <= t->y1; y++) {
         for (x = t->x0; x <= t->x1; x++, (*count)++) {
-            next = x < t->x1 ? x + 1u : y < t->y1 ? t->x0 : after;
+            next = x < t->x1 ? x + 1 : y < t->y1 ? t->x0 : after;
             (void)vcpu_port(PORT_NEXT_BLOCK_VP9(x, y, next), 0);
             if (!block_taken())
                 return 0;
@@ -678,7 +677,7 @@ static int decode_tile(const struct frame *f, const struct tile *t, u32 after, u
 static int decode_tiles(const struct frame *f)
 {
     u32 left = job.bs_size - skipped() - job.vp9[FIRST_PART / 4], count = 0, n, i, size, x, y;
-    u32 w8 = (job.width + 7u) >> 3;
+    u32 w8 = (job.width + 7) >> 3;
     u32 tiles = 1u << (f->tile_cols + f->tile_rows);
     struct tile t;
 
@@ -686,38 +685,34 @@ static int decode_tiles(const struct frame *f)
         return 0;
     (void)vcpu_port(PORT_CABAC_START, 0);
     for (n = 0; n < tiles; n++) {
-        x = n & ((1u << f->tile_cols) - 1u);
+        x = n & ((1u << f->tile_cols) - 1);
         y = n >> f->tile_cols;
         t.x0 = tile_start(x, f->tile_cols, f->cols);
-        t.x1 = tile_start(x + 1u, f->tile_cols, f->cols) - 1u;
+        t.x1 = tile_start(x + 1, f->tile_cols, f->cols) - 1;
         t.y0 = tile_start(y, f->tile_rows, f->rows);
-        t.y1 = tile_start(y + 1u, f->tile_rows, f->rows) - 1u;
+        t.y1 = tile_start(y + 1, f->tile_rows, f->rows) - 1;
         if (!block_taken())
             return 0;
-        x = (t.x1 + 1u) * 8u;
+        x = (t.x1 + 1) * 8;
         (void)vcpu_port(PORT_TILE(t.x0 << 3, x < w8 ? x : w8), 0);
         size = left;
-        if (n + 1u < tiles) {
-            for (i = 0, size = 0; i < 4u; i++)
+        if (n + 1 < tiles) {
+            for (i = 0, size = 0; i < 4; i++)
                 size = (size << 8) | vcpu_port(PORT_BYTE, 0);
-            if (left < 4u || size > left - 4u)
+            if (left < 4 || size > left - 4)
                 return 0;
-            left -= size + 4u;
+            left -= size + 4;
         }
-        if (size == 0u)
+        if (size == 0)
             return 0;
         (void)vcpu_port(PORT_PART(size), 0);
         if (bit()) /* marker */
             return 0;
-        if (t.y0 == t.y1 + 1u) { /* no blocks inside */
+        if (t.y0 == t.y1 + 1) { /* no blocks inside */
             (void)vcpu_port(PORT_PART_END, 0);
             continue;
         }
-        if (!decode_tile(f, &t,
-                         n + 1u == tiles        ? t.x1
-                         : t.x1 + 1u == f->cols ? 0u
-                                                : t.x1 + 1u,
-                         &count))
+        if (!decode_tile(f, &t, n + 1 == tiles ? t.x1 : t.x1 + 1 == f->cols ? 0 : t.x1 + 1, &count))
             return 0;
     }
     return 1;
@@ -725,15 +720,15 @@ static int decode_tiles(const struct frame *f)
 
 static int supported(void)
 {
-    u32 deep = msg8(DEPTH_Y) != 0u;
+    u32 deep = msg8(DEPTH_Y) != 0;
 
-    return job.has_vp9 && job.has_store && msg8(CHROMA) == 1u && msg8(DEPTH_Y) == deep * 2u &&
-           msg8(DEPTH_C) == deep * 2u && msg8(P010) == deep && msg8(MSB_ALIGNED) == deep &&
-           !msg8(TO_8_BIT) && !msg8(TO_8_BIT + 1u) && job.bs_size < 0x4000000u && job.width &&
-           job.height && job.width + (job.height & 1u) <= 8192u && job.height <= 4352u &&
+    return job.has_vp9 && job.has_store && msg8(CHROMA) == 1 && msg8(DEPTH_Y) == deep * 2 &&
+           msg8(DEPTH_C) == deep * 2 && msg8(P010) == deep && msg8(MSB_ALIGNED) == deep &&
+           !msg8(TO_8_BIT) && !msg8(TO_8_BIT + 1) && job.bs_size < 0x4000000 && job.width &&
+           job.height && job.width + (job.height & 1) <= 8192 && job.height <= 4352 &&
            job.ctx_size >= CTX_SIZE && job.vp9[HEADER / 4] && skipped() < job.bs_size &&
            job.vp9[FIRST_PART / 4] && job.vp9[FIRST_PART / 4] < job.bs_size - skipped() &&
-           msg8(TILE_ROWS) <= 2u && msg8(TILE_COLS) <= 6u;
+           msg8(TILE_ROWS) <= 2 && msg8(TILE_COLS) <= 6;
 }
 
 static int run_engine(const struct frame *f, u32 last, u32 odd, u32 odd_map, u32 have_map)
@@ -746,12 +741,12 @@ static int run_engine(const struct frame *f, u32 last, u32 odd, u32 odd_map, u32
         (void)vcpu_port(PORT_PART(skipped()), 0);
         (void)vcpu_port(PORT_PART_END, 0);
         table_at = map_data(job.scaling.lo, job.scaling.hi);
-        for (i = 0; i < P_COEF; i += 4u)
+        for (i = 0; i < P_COEF; i += 4)
             MEM32(table_at + i) = 0;
-        for (; i < 2000u; i += 4u)
+        for (; i < 2000; i += 4)
             MEM32(table_at + i) = 0xffffffffu;
-        MEM32(table_at + 2000u) = 0x0000ffffu;
-        for (i += 4u; i < P_BYTES; i += 4u)
+        MEM32(table_at + 2000) = 0x0000ffff;
+        for (i += 4; i < P_BYTES; i += 4)
             MEM32(table_at + i) = 0;
         (void)vcpu_port(PORT_PART(job.vp9[FIRST_PART / 4]), 0);
         if (!bit()) { /* marker */
@@ -768,14 +763,14 @@ static int run_engine(const struct frame *f, u32 last, u32 odd, u32 odd_map, u32
             wr(VCN_EVENT_ACK, EVENT_SLICE_DONE);
             ok = ok && units_idle() && memory_idle();
             if (flags() & F_REFRESH) {
-                wr(VCN_SAMPLE_FORMAT_3AB, 0x5422u);
-                copy_table(T_NEW, CTX_BYTES * (1u + context()), 1);
+                wr(VCN_SAMPLE_FORMAT_3AB, 0x5422);
+                copy_table(T_NEW, CTX_BYTES * (1 + context()), 1);
             }
         }
     }
-    wr(VCN_SAMPLE_FORMAT_3A9, 0x400822u); /* as the other codecs expect it */
-    wr(VCN_SAMPLE_FORMAT_3AA, 0x300bu);
-    wr(VCN_SAMPLE_FORMAT_39F, 0x300bu);
+    wr(VCN_SAMPLE_FORMAT_3A9, 0x400822); /* as the other codecs expect it */
+    wr(VCN_SAMPLE_FORMAT_3AA, 0x300b);
+    wr(VCN_SAMPLE_FORMAT_39F, 0x300b);
     wr(VCN_BUFFER_CTRL, 2);
     end_picture();
     return (int)ok;
@@ -783,7 +778,7 @@ static int run_engine(const struct frame *f, u32 last, u32 odd, u32 odd_map, u32
 
 static void set_msg8(u32 n, u32 v)
 {
-    job.vp9[n >> 2] = (job.vp9[n >> 2] & ~(255u << ((n & 3u) << 3))) | v << ((n & 3u) << 3);
+    job.vp9[n >> 2] = (job.vp9[n >> 2] & ~(255u << ((n & 3) << 3))) | v << ((n & 3) << 3);
 }
 
 /* The engine stops in the middle of a damaged picture, and what has reached memory by
@@ -800,48 +795,48 @@ static int replace_picture(struct frame *f, u32 last, u32 odd, u32 odd_map)
     u32 s = map_data(job.session.lo, job.session.hi), size = (job.width << 16) | job.height, i, at,
         p, bytes, ref = 3;
 
-    for (i = 0; i < 3u && !intra(); i++) {
-        if (ref == 3u && msg8(REFS + i) != msg8(CUR_SLOT) &&
-            MEM32(s + S_SIZES + msg8(REFS + i) * 4u) == size)
+    for (i = 0; i < 3 && !intra(); i++) {
+        if (ref == 3 && msg8(REFS + i) != msg8(CUR_SLOT) &&
+            MEM32(s + S_SIZES + msg8(REFS + i) * 4) == size)
             ref = i;
     }
     MEM32(s + S_MAP_VALID) = 0;
     flush_data();
-    ref = ref < 3u ? msg8(REFS + ref) : 255u;
+    ref = ref < 3 ? msg8(REFS + ref) : 255;
 
     f->tile_rows = 0;
-    f->tile_cols = f->cols > 64u;
-    bytes = 32u * f->cols * f->rows + 64u;
+    f->tile_cols = f->cols > 64;
+    bytes = 32 * f->cols * f->rows + 64;
     job.bs.lo = job.ctx.lo + SPARE;
     job.bs.hi = job.ctx.hi + (job.bs.lo < job.ctx.lo);
     job.bs_size = HEAD + FIRST + bytes;
-    for (at = 0; at < job.bs_size; at += 0x2000u) {
+    for (at = 0; at < job.bs_size; at += 0x2000) {
         p = map_data(job.bs.lo + at, job.bs.hi + (job.bs.lo + at < at));
-        for (i = 0; i < 0x2000u; i += 4u)
+        for (i = 0; i < 0x2000; i += 4)
             MEM32(p + i) = 0;
-        if (at == 0u && f->tile_cols) /* size of the first tile, the high byte comes first */
+        if (at == 0 && f->tile_cols) /* size of the first tile, the high byte comes first */
             MEM32(p + HEAD + FIRST) =
-                (bytes >> 1 & 255u) << 24 | (bytes >> 9 & 255u) << 16 | (bytes >> 17 & 255u) << 8;
+                (bytes >> 1 & 255) << 24 | (bytes >> 9 & 255) << 16 | (bytes >> 17 & 255) << 8;
         flush_data();
     }
     p = map_data(job.scaling.lo, job.scaling.hi) + P_SEGMENTS;
-    for (i = 0; i < 8u; i++) /* bits 24 to 27: which picture, 1 is the last */
-        MEM32(p + 4u * i) = 1u << 24;
-    MEM32(p + 40u) =
-        0x0c000000u; /* a byte for each segment: features 2 (picture) and 3 (nothing left over) */
-    MEM32(p + 44u) = 0x0c0c0c0cu;
-    MEM32(p + 48u) = 0x000c0c0cu;
+    for (i = 0; i < 8; i++) /* bits 24 to 27: which picture, 1 is the last */
+        MEM32(p + 4 * i) = 1u << 24;
+    MEM32(p + 40) =
+        0x0c000000; /* a byte for each segment: features 2 (picture) and 3 (nothing left over) */
+    MEM32(p + 44) = 0x0c0c0c0c;
+    MEM32(p + 48) = 0x000c0c0c;
     flush_data();
 
-    job.vp9[0] = F_INTER | F_SEGMENTS | (ref == 255u ? F_INTRA_ONLY : 0u);
+    job.vp9[0] = F_INTER | F_SEGMENTS | (ref == 255 ? F_INTRA_ONLY : 0);
     for (i = LEVEL; i < TILE_COLS; i++)
         set_msg8(i, 0);
     set_msg8(BASE_Q, 60); /* 0 would be lossless */
     set_msg8(RESET, 0);
     set_msg8(INTERP, 0);
-    for (i = 0; i < 3u; i++) {
+    for (i = 0; i < 3; i++) {
         set_msg8(SIGN_BIAS + i, 0);
-        if (ref != 255u)
+        if (ref != 255)
             set_msg8(REFS + i, ref);
     }
     job.vp9[HEADER / 4] = HEAD;
@@ -859,25 +854,25 @@ static int find_frame(struct frame *f)
 {
     u32 i;
 
-    f->cols = (job.width + 63u) >> 6;
-    f->rows = (job.height + 63u) >> 6;
+    f->cols = (job.width + 63) >> 6;
+    f->rows = (job.height + 63) >> 6;
     f->tile_cols = msg8(TILE_COLS);
     f->tile_rows = msg8(TILE_ROWS);
-    f->deep = msg8(DEPTH_Y) != 0u;
+    f->deep = msg8(DEPTH_Y) != 0;
     f->stride = job.store[STORE_PITCH];
     f->height = job.store[STORE_HEIGHT];
     f->size = job.store[STORE_LUMA_SIZE] + job.store[STORE_CHROMA_SIZE];
-    if (f->stride > 16384u || f->height > 16384u || job.store[STORE_LUMA_SIZE] > 0x0a000000u ||
-        job.store[STORE_CHROMA_SIZE] > 0x05000000u)
+    if (f->stride > 16384 || f->height > 16384 || job.store[STORE_LUMA_SIZE] > 0x0a000000 ||
+        job.store[STORE_CHROMA_SIZE] > 0x05000000)
         return 0;
     f->luma = f->stride * f->height;
     if (f->deep) /* 12 bits per sample are used */
         f->luma += f->luma >> 1;
-    if (f->stride < job.width || f->height < job.height || f->cols >> f->tile_cols == 0u ||
-        msg8(CUR_SLOT) > 16u || (msg8(CUR_SLOT) + 1u) * f->size > job.dpb_size)
+    if (f->stride < job.width || f->height < job.height || f->cols >> f->tile_cols == 0 ||
+        msg8(CUR_SLOT) > 16 || (msg8(CUR_SLOT) + 1) * f->size > job.dpb_size)
         return 0;
-    for (i = 0; i < 3u && !intra(); i++) {
-        if (msg8(REFS + i) > 16u || (msg8(REFS + i) + 1u) * f->size > job.dpb_size)
+    for (i = 0; i < 3 && !intra(); i++) {
+        if (msg8(REFS + i) > 16 || (msg8(REFS + i) + 1) * f->size > job.dpb_size)
             return 0;
     }
     return 1;
@@ -899,8 +894,8 @@ static void open_session(u32 s, struct past *p)
         p->maps = MEM32(s + S_MAPS);
         return;
     }
-    for (i = 0; i < 17u; i++)
-        MEM32(s + S_SIZES + i * 4u) = 0;
+    for (i = 0; i < 17; i++)
+        MEM32(s + S_SIZES + i * 4) = 0;
     MEM32(s + S_SIZE) = MEM32(s + S_MAP_VALID) = 0;
     MEM32(s + S_MAGIC) = SESSION_MAGIC;
 }
@@ -911,8 +906,8 @@ static int same_sizes(u32 s, u32 size, u32 form)
 {
     u32 i, at, other;
 
-    for (i = 0; i < 3u && !intra(); i++) {
-        at = msg8(REFS + i) * 4u;
+    for (i = 0; i < 3 && !intra(); i++) {
+        at = msg8(REFS + i) * 4;
         other = MEM32(s + S_SIZES + at);
         if (other && (other != size || MEM32(s + S_LAYOUTS + at) != form))
             return 0;
@@ -923,7 +918,7 @@ static int same_sizes(u32 s, u32 size, u32 form)
 /* Returns 0 when this frame cannot be decoded. */
 static int update_session(const struct frame *f, struct past *p)
 {
-    u32 s = map_data(job.session.lo, job.session.hi), slot = msg8(CUR_SLOT) * 4u;
+    u32 s = map_data(job.session.lo, job.session.hi), slot = msg8(CUR_SLOT) * 4;
     u32 size = (job.width << 16) | job.height, form = (f->stride << 16) | f->height;
     u32 new_map = (flags() & F_SEGMENTS) && (flags() & F_SEG_MAP) ? 1u : 0u;
 
@@ -936,10 +931,10 @@ static int update_session(const struct frame *f, struct past *p)
     MEM32(s + S_SIZES + slot) = size;
     MEM32(s + S_LAYOUTS + slot) = form;
     /* The segment map, once written, stays valid over frames without segments. */
-    p->have_map = MEM32(s + S_MAP_VALID) == 1u && MEM32(s + S_SIZE) == size && !independent();
+    p->have_map = MEM32(s + S_MAP_VALID) == 1 && MEM32(s + S_SIZE) == size && !independent();
     MEM32(s + S_MAP_VALID) = p->have_map || new_map ? 1u : 0u;
     MEM32(s + S_SIZE) = size;
-    MEM32(s + S_FRAMES) = p->frames + 1u;
+    MEM32(s + S_FRAMES) = p->frames + 1;
     MEM32(s + S_LAST) = flags() << 16;
     MEM32(s + S_MAPS) = p->maps + new_map;
     flush_data();
@@ -954,8 +949,8 @@ int vp9_decode(void)
     if (!layout_supported(SEPARATE_STORE) || !supported() || !find_frame(&f) ||
         !update_session(&f, &p))
         return 0;
-    if (run_engine(&f, p.last, p.frames & 1u, p.maps & 1u, p.have_map))
+    if (run_engine(&f, p.last, p.frames & 1, p.maps & 1, p.have_map))
         return 1;
-    (void)replace_picture(&f, p.last, p.frames & 1u, p.maps & 1u);
+    (void)replace_picture(&f, p.last, p.frames & 1, p.maps & 1);
     return 0;
 }

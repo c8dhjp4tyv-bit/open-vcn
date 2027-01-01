@@ -8,30 +8,30 @@
  */
 #include "vcn.h"
 
-#define R_CMD  0x5d6u
-#define R_ADDR 0x5d7u
-#define R_DATA 0x5d8u
+#define R_CMD  0x5d6
+#define R_ADDR 0x5d7
+#define R_DATA 0x5d8
 
 void fw_main(void)
 {
-    wr(UVD_STATUS, rd(UVD_STATUS) | 2u);
+    wr(UVD_STATUS, rd(UVD_STATUS) | 2);
     for (;;) {
         u32 op = rd(R_CMD), a = rd(R_ADDR);
 
-        if (op == 0u || op > 7u)
+        if (op == 0 || op > 7)
             continue;
         a = rd(R_ADDR);
-        if (op == 5u)
+        if (op == 5)
             enc_select(a);
-        else if (op == 6u)
+        else if (op == 6)
             wr(R_DATA, enc_move(rd(R_DATA)));
-        else if (op == 7u)
+        else if (op == 7)
             wr(R_DATA, enc_wait(rd(R_DATA)));
-        else if (op == 4u)
+        else if (op == 4)
             vcpu_select(a);
-        else if (op == 3u)
+        else if (op == 3)
             wr(R_DATA, vcpu_port(a, rd(R_DATA)));
-        else if (a >= 0x9ff00000u && a < 0x9ff40000u && op == 1u)
+        else if (a >= 0x9ff00000u && a < 0x9ff40000u && op == 1)
             wr(R_DATA, MEM32(a));
         else if (a >= 0x9ff00000u && a < 0x9ff40000u)
             MEM32(a) = rd(R_DATA);

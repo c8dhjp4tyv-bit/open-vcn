@@ -48,20 +48,20 @@ enum { JOB_H264 = 7, JOB_HEVC = 0x10, JOB_VP9 = 0x11 };
 
 /* 16 KB cache windows at 0x60000000 + n * 16 MB.  The driver owns 0 to 2. */
 enum { WIN_RING = 3, WIN_IB = 4, WIN_DATA = 5 };
-#define WIN_BYTES     0x4000u
+#define WIN_BYTES     0x4000
 
 #define SHARED_MEM    0x88000000u /* struct amdgpu_fw_shared */
-#define SHARED_QUEUES 57u         /* one mode byte per ring */
-#define QUEUE_RESET   1u
+#define SHARED_QUEUES 57          /* one mode byte per ring */
+#define QUEUE_RESET   1
 #define FENCE_WINDOW  0xc9000000u
 
 /* System registers are reached through an index and a data port. */
 #define SOC_INDEX        0x9ff4fffcu
 #define SOC_DATA         0x9ff40000u
-#define SOC_FLUSH        0x3fbcu
-#define SOC_MEMORY_SLEEP 0x68e04u /* PCTL_MMHUB_DEEPSLEEP */
+#define SOC_FLUSH        0x3fbc
+#define SOC_MEMORY_SLEEP 0x68e04 /* PCTL_MMHUB_DEEPSLEEP */
 
-#define TIMEOUT          400000u /* polls, about 20 ms */
+#define TIMEOUT          400000 /* polls, about 20 ms */
 
 struct job job;
 
@@ -89,28 +89,28 @@ void ctx_wr(u32 index, u32 value)
 }
 
 /* Addresses have 48 bits.  The rest comes from an application and may not stick. */
-static int same_high(u32 a, u32 b) { return ((a ^ b) & 0xffffu) == 0u; }
+static int same_high(u32 a, u32 b) { return ((a ^ b) & 0xffff) == 0; }
 
 /* Show GPU memory in a cache window.  At least 16 KB - 256 bytes of it are
  * usable from the returned address on. */
 static u32 map(u32 win, u32 vmid, u32 lo, u32 hi)
 {
-    u32 cpu = 0x60000000u + (win << 24), shift = (win - 1u) << 2;
-    u32 bar = UVD_LMI_VCPU_CACHE3_64BIT_BAR_LOW + ((win - 3u) << 1), n;
+    u32 cpu = 0x60000000 + (win << 24), shift = (win - 1) << 2;
+    u32 bar = UVD_LMI_VCPU_CACHE3_64BIT_BAR_LOW + ((win - 3) << 1), n;
 
     dcache_flush(cpu);
     memw();
     wr(UVD_LMI_VCPU_CACHE_VMIDS_MULTI,
-       (rd(UVD_LMI_VCPU_CACHE_VMIDS_MULTI) & ~(15u << shift)) | ((vmid & 15u) << shift));
-    wr(bar, lo & ~255u);
-    wr(bar + 1u, hi);
+       (rd(UVD_LMI_VCPU_CACHE_VMIDS_MULTI) & ~(15u << shift)) | ((vmid & 15) << shift));
+    wr(bar, lo & ~255);
+    wr(bar + 1, hi);
     for (n = 0; n < TIMEOUT; n++) {
-        if (rd(bar) == (lo & ~255u) && same_high(rd(bar + 1u), hi))
+        if (rd(bar) == (lo & ~255) && same_high(rd(bar + 1), hi))
             break;
     }
     if (n == TIMEOUT)
-        engine_stuck();       /* rather than write to the old address */
-    return cpu + (lo & 252u); /* an unaligned access would stop the processor */
+        engine_stuck();      /* rather than write to the old address */
+    return cpu + (lo & 252); /* an unaligned access would stop the processor */
 }
 
 u32 map_encoder_ib(u32 vmid, u32 lo, u32 hi) { return map(WIN_IB, vmid, lo, hi); }
@@ -120,7 +120,7 @@ u32 map_data(u32 lo, u32 hi) { return map(WIN_DATA, job.vmid, lo, hi); }
 void flush_data(void)
 {
     memw();
-    dcache_flush(0x60000000u + (WIN_DATA << 24));
+    dcache_flush(0x60000000 + (WIN_DATA << 24));
     memw();
     (void)wait_set(UVD_LMI_STATUS, LMI_UMC_WRITE_CLEAN);
 }
@@ -137,7 +137,7 @@ static void soc_wait(u32 reg, u32 mask, u32 value)
 {
     u32 n;
 
-    for (n = 0; n < 10u * TIMEOUT; n++) {
+    for (n = 0; n < 10 * TIMEOUT; n++) {
         MEM32(SOC_INDEX) = reg;
         memw();
         if ((MEM32(SOC_DATA) & mask) == (value & mask))
@@ -152,20 +152,20 @@ static void write_fence(u32 lo, u32 hi, u32 value)
 {
     u32 n;
 
-    wr(UVD_LMI_VCPU_NC1_64BIT_BAR_LOW, lo & ~255u);
+    wr(UVD_LMI_VCPU_NC1_64BIT_BAR_LOW, lo & ~255);
     wr(UVD_LMI_VCPU_NC1_64BIT_BAR_HIGH, hi);
     for (n = 0; n < TIMEOUT; n++) {
-        if (rd(UVD_LMI_VCPU_NC1_64BIT_BAR_LOW) == (lo & ~255u) &&
+        if (rd(UVD_LMI_VCPU_NC1_64BIT_BAR_LOW) == (lo & ~255) &&
             same_high(rd(UVD_LMI_VCPU_NC1_64BIT_BAR_HIGH), hi))
             break;
     }
     if (n == TIMEOUT)
         engine_stuck();
-    MEM32(FENCE_WINDOW + (lo & 252u)) = value;
+    MEM32(FENCE_WINDOW + (lo & 252)) = value;
     memw();
     if (!wait_set(UVD_LMI_STATUS, LMI_UMC_WRITE_CLEAN))
         engine_stuck(); /* no interrupt before the value is in memory */
-    soc_write(SOC_FLUSH, 1u);
+    soc_write(SOC_FLUSH, 1);
 }
 
 /* With dynamic power gating the driver leaves it to us which blocks have power. */
@@ -173,13 +173,13 @@ enum { POWER_NONE = 0x2aaaa0, POWER_DECODE = 0x2a5550, POWER_ENCODE = 0x155560 }
 
 static void power(u32 config, u32 fence)
 {
-    u32 off = config & 0x2aaaaau, on = config & 0x155555u, n;
+    u32 off = config & 0x2aaaaa, on = config & 0x155555, n;
 
     if (!(rd(UVD_POWER_STATUS) & POWER_STATUS_PG_EN))
         return;
     wr(VCN_POWER_FENCE, fence);
     (void)rd(VCN_POWER_FENCE);
-    wr(UVD_POWER_STATUS, rd(UVD_POWER_STATUS) | 2u);
+    wr(UVD_POWER_STATUS, rd(UVD_POWER_STATUS) | 2);
     wr(UVD_PGFSM_CONFIG, config);
     for (n = 0; n < TIMEOUT; n++) {
         if ((rd(UVD_PGFSM_STATUS) & (off | on | on << 1)) == off)
@@ -219,17 +219,17 @@ static u32 copy_part(u32 *to, u32 bytes, u32 m, u32 off)
 {
     u32 k;
 
-    if ((off & 3u) || off >= WIN_BYTES - 256u - bytes)
+    if ((off & 3) || off >= WIN_BYTES - 256 - bytes)
         return 0;
-    for (k = 0; k < bytes / 4u; k++)
-        to[k] = MEM32(m + off + k * 4u);
+    for (k = 0; k < bytes / 4; k++)
+        to[k] = MEM32(m + off + k * 4);
     return 1;
 }
 
 static void read_message(u32 lo, u32 hi)
 {
     u32 m = map(WIN_DATA, job.vmid, lo, hi);
-    u32 parts = MEM32(m + 8u), type = MEM32(m + 12u), i;
+    u32 parts = MEM32(m + 8), type = MEM32(m + 12), i;
 
     job.ready = 0;
     if (type == MSG_CREATE) {
@@ -245,27 +245,27 @@ static void read_message(u32 lo, u32 hi)
     job.dpb.lo = job.dpb.hi = job.ctx.lo = job.ctx.hi = job.scaling.lo = job.scaling.hi = 0;
     job.bs.lo = job.bs.hi = job.target.lo = job.target.hi = 0;
     job.has_avc = job.has_hevc = job.has_vp9 = job.has_store = 0;
-    for (i = 0; i < parts && i < 16u; i++) {
-        u32 id = MEM32(m + 24u + i * 16u), off = MEM32(m + 28u + i * 16u), p = m + off;
+    for (i = 0; i < parts && i < 16; i++) {
+        u32 id = MEM32(m + 24 + i * 16), off = MEM32(m + 28 + i * 16), p = m + off;
 
-        if (id == PART_DECODE && !(off & 3u) && off < WIN_BYTES - 448u) {
+        if (id == PART_DECODE && !(off & 3) && off < WIN_BYTES - 448) {
             job.codec = MEM32(p);
-            job.width = MEM32(p + 8u);
-            job.height = MEM32(p + 12u);
-            job.bs_size = MEM32(p + 16u);
-            job.dpb_size = MEM32(p + 20u);
-            job.target_size = MEM32(p + 24u);
-            job.ctx_size = MEM32(p + 36u);
-            job.dpb_pitch = MEM32(p + 72u);
-            job.pitch = MEM32(p + 100u);
-            job.uv_pitch = MEM32(p + 104u);
-            job.chroma_offset = MEM32(p + 144u);
-            job.luma_offset = MEM32(p + 136u);
-            job.flags = MEM32(p + 4u);
-            job.dpb_swizzle = MEM32(p + 84u);
-            job.dpb_mode = MEM32(p + 88u);
-            job.swizzle = MEM32(p + 112u);
-            job.mode = MEM32(p + 116u);
+            job.width = MEM32(p + 8);
+            job.height = MEM32(p + 12);
+            job.bs_size = MEM32(p + 16);
+            job.dpb_size = MEM32(p + 20);
+            job.target_size = MEM32(p + 24);
+            job.ctx_size = MEM32(p + 36);
+            job.dpb_pitch = MEM32(p + 72);
+            job.pitch = MEM32(p + 100);
+            job.uv_pitch = MEM32(p + 104);
+            job.chroma_offset = MEM32(p + 144);
+            job.luma_offset = MEM32(p + 136);
+            job.flags = MEM32(p + 4);
+            job.dpb_swizzle = MEM32(p + 84);
+            job.dpb_mode = MEM32(p + 88);
+            job.swizzle = MEM32(p + 112);
+            job.mode = MEM32(p + 116);
             job.ready = 1;
         } else if (id == PART_AVC) {
             job.has_avc = copy_part(job.avc, sizeof(job.avc), m, off);
@@ -277,7 +277,7 @@ static void read_message(u32 lo, u32 hi)
             job.has_store = copy_part(job.store, sizeof(job.store), m, off);
         }
     }
-    job.feedback_number = MEM32(m + 20u);
+    job.feedback_number = MEM32(m + 20);
     job.feedback.lo = job.feedback.hi = 0;
 }
 
@@ -288,8 +288,8 @@ static void run_job(void)
     if (!job.ready)
         return;
     job.ready = 0;
-    wr(UVD_ENGINE_CNTL, 1u);
-    power(POWER_DECODE, 0x1c0u);
+    wr(UVD_ENGINE_CNTL, 1);
+    power(POWER_DECODE, 0x1c0);
     if (job.codec == JOB_H264 && job.has_avc)
         ok = (u32)h264_decode();
     if (job.codec == JOB_HEVC && job.has_hevc)
@@ -298,8 +298,8 @@ static void run_job(void)
         ok = (u32)vp9_decode();
     if (job.feedback.lo | job.feedback.hi) {
         p = map_data(job.feedback.lo, job.feedback.hi);
-        MEM32(p + 12u) = job.feedback_number;
-        MEM32(p + 20u) = ok;
+        MEM32(p + 12) = job.feedback_number;
+        MEM32(p + 20) = ok;
         flush_data();
     }
 }
@@ -366,7 +366,7 @@ static void run_ib(u32 dwords)
 {
     u32 lo = dec.ib.lo, hi = dec.ib.hi, p = 0, i;
 
-    if (dec.in_ib || dwords > 0x10000u)
+    if (dec.in_ib || dwords > 0x10000)
         return;
     /* nothing of an older job may be used */
     job.ready = 0;
@@ -374,14 +374,14 @@ static void run_ib(u32 dwords)
     job.target.lo = job.target.hi = job.ctx.lo = job.ctx.hi = job.scaling.lo = job.scaling.hi = 0;
     job.feedback.lo = job.feedback.hi = 0;
     dec.in_ib = 1;
-    for (i = 0; i + 1u < dwords; i += 2u) {
-        u32 in_window = (i << 2) % 0x3000u;
+    for (i = 0; i + 1 < dwords; i += 2) {
+        u32 in_window = (i << 2) % 0x3000;
 
         if (in_window == 0) {
             u32 at = lo + (i << 2);
             p = map(WIN_IB, job.vmid, at, hi + (at < lo));
         }
-        dec_pair(MEM32(p + in_window), MEM32(p + in_window + 4u));
+        dec_pair(MEM32(p + in_window), MEM32(p + in_window + 4));
     }
     dec.in_ib = 0;
 }
@@ -393,26 +393,26 @@ static void dec_pair(u32 reg, u32 value)
     /* An indirect buffer comes from an application.  It must not reach what
      * belongs to the kernel: other VMIDs, fences and system registers. */
     if (dec.in_ib) {
-        u32 r = reg & 0xffffu;
+        u32 r = reg & 0xffff;
 
         if ((r < DRV_GPCOM_VCPU_CMD || r > DRV_ENGINE_CNTL) && r != DRV_GP_SCRATCH10)
             return;
         if (r == DRV_GPCOM_VCPU_CMD && (value >> 31))
             return;
     }
-    switch (reg & 0xffffu) {
+    switch (reg & 0xffff) {
     case DRV_GPCOM_VCPU_CMD: dec_command(value); break;
     case DRV_GPCOM_VCPU_DATA0: dec.data0 = value; break;
     case DRV_GPCOM_VCPU_DATA1: dec.data1 = value; break;
     case DRV_GP_SCRATCH8: dec.mask = value; break;
     case DRV_GP_SCRATCH10: dec.data2 = value; break;
     case DRV_CONTEXT_ID: dec.fence_value = value; break;
-    case DRV_RBC_IB_VMID: job.vmid = value & 15u; break;
+    case DRV_RBC_IB_VMID: job.vmid = value & 15; break;
     case DRV_RBC_IB_BAR_LOW: dec.ib.lo = value; break;
     case DRV_RBC_IB_BAR_HIGH: dec.ib.hi = value; break;
     case DRV_RBC_IB_SIZE: run_ib(value); break;
     case DRV_ENGINE_CNTL:
-        if (value & 1u)
+        if (value & 1)
             run_job();
         break;
     case DRV_SCRATCH9: /* the driver's ring test */ wr(UVD_SCRATCH9, value); break;
@@ -436,17 +436,17 @@ static void poll_decode(void)
 
     if (!ring_has_work(0, UVD_RBC_RB_RPTR, UVD_RBC_RB_WPTR))
         return;
-    mask = ((1u << (rd(UVD_RBC_RB_CNTL) & 31u)) >> 2) - 1u;
-    if (mask < 15u || mask >= WIN_BYTES / 4u)
+    mask = ((1u << (rd(UVD_RBC_RB_CNTL) & 31)) >> 2) - 1;
+    if (mask < 15 || mask >= WIN_BYTES / 4)
         return;
     at = rd(UVD_RBC_RB_RPTR) & mask;
-    end = rd(UVD_RBC_RB_WPTR) & mask & ~1u;
+    end = rd(UVD_RBC_RB_WPTR) & mask & ~1;
     ring = map(WIN_RING, rd(UVD_LMI_RBC_RB_VMID), rd(UVD_LMI_RBC_RB_64BIT_BAR_LOW),
                rd(UVD_LMI_RBC_RB_64BIT_BAR_HIGH));
     begin_work(STATUS_DECODE);
     while (at != end) {
-        dec_pair(MEM32(ring + at * 4u), MEM32(ring + at * 4u + 4u));
-        at = (at + 2u) & mask;
+        dec_pair(MEM32(ring + at * 4), MEM32(ring + at * 4 + 4));
+        at = (at + 2) & mask;
     }
     wr(UVD_RBC_RB_RPTR, end);
     end_work();
@@ -456,10 +456,10 @@ static void poll_decode(void)
 void set_job_memory(u32 vmid)
 {
     job.vmid = vmid; /* for map_data */
-    ctx_wr(ixUVD_LMI_VMID_INTERNAL, vmid * 0x111100u);
-    ctx_wr(ixUVD_LMI_VMID_INTERNAL2, vmid * 0x1111111u);
-    ctx_wr(ixUVD_LMI_VMID_INTERNAL3, vmid * 0x11111u);
-    ctx_wr(ixVCN_ENC_VMID, vmid * 0x1110011u);
+    ctx_wr(ixUVD_LMI_VMID_INTERNAL, vmid * 0x111100);
+    ctx_wr(ixUVD_LMI_VMID_INTERNAL2, vmid * 0x1111111);
+    ctx_wr(ixUVD_LMI_VMID_INTERNAL3, vmid * 0x11111);
+    ctx_wr(ixVCN_ENC_VMID, vmid * 0x1110011);
 }
 
 /* Encode rings. */
@@ -471,9 +471,9 @@ static u32 enc_ring_base, enc_ring_mask, enc_ring_at;
 
 static u32 enc_next(void)
 {
-    u32 v = MEM32(enc_ring_base + enc_ring_at * 4u);
+    u32 v = MEM32(enc_ring_base + enc_ring_at * 4);
 
-    enc_ring_at = (enc_ring_at + 1u) & enc_ring_mask;
+    enc_ring_at = (enc_ring_at + 1) & enc_ring_mask;
     return v;
 }
 
@@ -483,8 +483,8 @@ static void poll_encode(const struct enc_ring *r)
 
     if (!ring_has_work(r->queue, r->rptr, r->wptr))
         return;
-    enc_ring_mask = rd(r->size) - 1u;
-    if (enc_ring_mask < 15u || enc_ring_mask >= WIN_BYTES / 4u)
+    enc_ring_mask = rd(r->size) - 1;
+    if (enc_ring_mask < 15 || enc_ring_mask >= WIN_BYTES / 4)
         return;
     enc_ring_at = rd(r->rptr) & enc_ring_mask;
     end = rd(r->wptr) & enc_ring_mask;
@@ -496,9 +496,9 @@ static void poll_encode(const struct enc_ring *r)
             a = enc_next();
             b = enc_next();
             c = enc_next();
-            power(POWER_ENCODE, 1u);
-            encode_ib(a & 15u, b, c, enc_next());
-            power(POWER_NONE, 0x1ffu);
+            power(POWER_ENCODE, 1);
+            encode_ib(a & 15, b, c, enc_next());
+            power(POWER_NONE, 0x1ff);
             break;
         case ENC_CMD_FENCE:
             a = enc_next();
@@ -542,8 +542,8 @@ void fw_main(void)
     job.fresh = 1;
     ctx_wr(ixUVD_LMI_VMID_INTERNAL, 0); /* uncached windows use VMID 0 */
     wr(UVD_VCPU_NONCACHE_OFFSET1, 0);
-    wr(UVD_VCPU_NONCACHE_SIZE1, 0x1fffffu);
-    power(POWER_NONE, 0x1ffu);
+    wr(UVD_VCPU_NONCACHE_SIZE1, 0x1fffff);
+    power(POWER_NONE, 0x1ff);
     wr(UVD_STATUS, STATUS_READY); /* tell the driver we are up */
     for (;;) {
         poll_decode();
