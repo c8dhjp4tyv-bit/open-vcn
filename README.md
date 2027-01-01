@@ -33,9 +33,9 @@ replacement that you can read, change and build yourself.
 
 | Format | Decode | Encode |
 | --- | --- | --- |
-| **H.264** | ✅ 8-bit, progressive and interlaced | ✅ 8-bit, up to 4K |
-| **HEVC** | ✅ 8-bit and 10-bit | ✅ 8-bit and 10-bit, up to 4K |
-| **VP9** | ✅ 8-bit and 10-bit, up to 4K | – |
+| H.264 | 8-bit, progressive and interlaced | 8-bit, up to 4K |
+| HEVC | 8-bit and 10-bit | 8-bit and 10-bit, up to 4K |
+| VP9 | 8-bit and 10-bit, up to 4K | no |
 
 Not supported or not perfect yet:
 
@@ -49,9 +49,9 @@ Not supported or not perfect yet:
 
 | Hardware | Status |
 | --- | --- |
-| **PlayStation 5** | ✅ Works |
-| **RX 5000**, **Renoir** APUs | ❔ Never tried. These cards normally accept only firmware signed by AMD. |
-| **Arcturus**, **Aldebaran** | ❌ Different engine layout, needs a port |
+| PlayStation 5 | Works |
+| RX 5000, Renoir APUs | Never tried. These cards normally accept only firmware signed by AMD. |
+| Arcturus, Aldebaran | Different engine layout, needs a port |
 
 ## Quickstart
 
@@ -65,7 +65,7 @@ Get the code and build it:
 
 ```bash
 git clone https://github.com/c8dhjp4tyv-bit/open-vcn && cd open-vcn
-make && make fw
+make fw
 ```
 
 The firmware is `out/open_vcn.bin`. GCC 16.2 with binutils 2.47 always makes the same file,
@@ -98,7 +98,7 @@ directory of the kernel that runs on the console.
 
 ```bash
 export PS5_ADB=192.168.1.50:5555 KERNEL_OUT=path/to/kernel/out CLANG_BIN=path/to/clang/bin
-make build/run_jobs && kmod/hil/build.sh && scripts/mkstreams_hevc.sh
+make && kmod/build.sh && scripts/mkstreams_hevc.sh
 scripts/jobs.sh out/open_vcn.bin own h_i640 h_b640
 ```
 
