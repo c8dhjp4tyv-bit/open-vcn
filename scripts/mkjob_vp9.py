@@ -12,6 +12,8 @@ import struct
 import sys
 import zlib
 
+from bitstream import BitReader, align
+
 # Start values of the probability tables, as the driver puts them into memory.
 DEFAULTS = zlib.decompress(base64.b85decode(
     'c-rNZ=~t8a7012LLl$FpHi0}z*hvUWScI@h*!O)CC=g@^84y9)i31F91O$wNETS-qRuoVv15PzE4Cu%y%;*%TfVhv)QCe%Ap1x=w'
@@ -44,26 +46,6 @@ DEFAULTS = zlib.decompress(base64.b85decode(
     'bBOZv>GMsW$eerlU^IUb=2}p*k!&b<Ke5#}qm7sT2|sxn@9WizZ!iBPDr|rIxI4o({%U%B8zAZa;fJeoQ8?sVZN6jy4z*>}VRDjP'
     'x`QzEmb(Z&hAajwoklJ}xyhDb9~5*Ecq{<Z`L3Kq{3<&&%aY@{#i++XV{?|FvM(|I7O~lG1|<'
 ))
-
-
-class Bits:
-    def __init__(s, b):
-        s.b, s.p = b + b"\0" * 8, 0
-
-    def u(s, n=1):
-        v = 0
-        for _ in range(n):
-            v = v << 1 | (s.b[s.p >> 3] >> (7 - (s.p & 7)) & 1)
-            s.p += 1
-        return v
-
-    def su(s, n):
-        v = s.u(n)
-        return -v if s.u() else v
-
-
-def al(v, a):
-    return (v + a - 1) // a * a
 
 
 def frames_of(data):
@@ -99,7 +81,7 @@ def default_filter(s):
 
 
 def header(s, f):
-    b, h = Bits(f), {}
+    b, h = BitReader(f), {}
     assert b.u(2) == 2
     profile = b.u() | b.u() << 1
     if profile == 3:
@@ -191,7 +173,7 @@ def header(s, f):
     if h["rows"]:
         h["rows"] += b.u()
     h["first"] = b.u(16)
-    h["bytes"] = (b.p + 7) // 8
+    h["bytes"] = (b.pos + 7) // 8
     return h
 
 
@@ -212,11 +194,11 @@ def main():
         if W is None:
             W, H = h["size"]
             deep = s.depth > 8
-            pitch, dh = al(W, 256), al(H, 256 if swz else 32)
+            pitch, dh = align(W, 256), align(H, 256 if swz else 32)
             dt = pitch * dh * 3 // (1 if deep else 2)
-            align = 64
-            store_h = al(H, 32)
-            luma = al(W, align) * store_h * (2 if deep else 1)
+            grid = 64
+            store_h = align(H, 32)
+            luma = align(W, grid) * store_h * (2 if deep else 1)
             dpb = luma * 3 // 2 * 9
         if h["size"] != (W, H):
             sys.exit("a change of the frame size is not supported")
@@ -246,15 +228,15 @@ def main():
         m += struct.pack("<B3b5B", h["q"], h["dq"][0], h["dq"][2], h["dq"][1], h["cols"], h["rows"], 0, 0, 1)
         m += bytes(idx) + bytes(idx[i] for i in h["refs"]) + bytes(h["bias"]) + b"\0" + bytes([s.depth - 8] * 2)
         m += bytes([deep, deep, 0, 0])
-        m = m.ljust(al(len(m), 4), b"\0") + struct.pack("<3I", 0, h["first"], h["bytes"]) + b"\0" * 4
-        bs = f.ljust(al(len(f), 128), b"\0")
+        m = m.ljust(align(len(m), 4), b"\0") + struct.pack("<3I", 0, h["first"], h["bytes"]) + b"\0" * 4
+        bs = f.ljust(align(len(f), 128), b"\0")
         ctx = 2304 * 5 + (32 * 2 + 9 * 64 * 2) * 128 * 68 + 32 * 8192 + (65536 if deep else 0)
         dec = struct.pack("<18I", 0x11, 9, W, H, len(bs), dpb, dt, 0, 0, ctx, 0x20000, 0, 0, 0, 0, 0, 0, 0)
-        dec += struct.pack("<7I", al(W, align), al(H, 64), 0, 0, 0 if swz else 1, 0, 0)
+        dec += struct.pack("<7I", align(W, grid), align(H, 64), 0, 0, 0 if swz else 1, 0, 0)
         dec += struct.pack("<11I", pitch, pitch // 2, 0, swz, 0 if swz else 1, 0, 0, 0, 0, 0, 0)
-        dec += struct.pack("<6I", pitch * dh * (2 if deep else 1), 0, 0, 0, 0, al(W // 2, align))
+        dec += struct.pack("<6I", pitch * dh * (2 if deep else 1), 0, 0, 0, 0, align(W // 2, grid))
         dec = dec.ljust(192, b"\0")
-        store = struct.pack("<8I", 0, al(W, align), store_h, luma, al(W, align) // 2, store_h // 2, luma // 2, 9).ljust(46, b"\0") + b"\x40"
+        store = struct.pack("<8I", 0, align(W, grid), store_h, luma, align(W, grid) // 2, store_h // 2, luma // 2, 9).ljust(46, b"\0") + b"\x40"
         store = store.ljust(116, b"\0")
         msg = struct.pack("<6I", 40, 380 + len(m), 3, 1, 0x1234, len(jobs) + 1)
         msg += struct.pack("<12I", 2, 72, 192, 0, 14, 380, len(m), 0, 16, 264, 116, 0) + dec + store + m
@@ -279,4 +261,5 @@ def main():
     print(f"{sys.argv[2]}: {W}x{H} {s.depth} bit, {len(jobs)} jobs, {len(show)} shown:", "; ".join(info[:5]))
 
 
-main()
+if __name__ == "__main__":
+    main()

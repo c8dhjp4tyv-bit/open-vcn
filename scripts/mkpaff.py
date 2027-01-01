@@ -9,39 +9,8 @@ With a second stream of the full height, its P and B pictures come in between as
 frames, one after every four fields.  It may be an interlaced one."""
 import sys
 
-from mkjob import Bits, nal_units, sps
-
-
-class Out:
-    def __init__(s):
-        s.v = []
-
-    def u(s, v, n):
-        s.v += [v >> i & 1 for i in range(n - 1, -1, -1)]
-
-    def ue(s, v):
-        n = (v + 1).bit_length()
-        s.u(v + 1, 2 * n - 1)
-
-    def se(s, v):
-        s.ue(2 * v - 1 if v > 0 else -2 * v)
-
-    def nal(s, head):
-        v = s.v + [0] * (-len(s.v) % 8)
-        raw, out, zeros = bytes(int("".join(map(str, v[i:i + 8])), 2) for i in range(0, len(v), 8)), bytearray(), 0
-        for x in raw:
-            if zeros >= 2 and x <= 3:
-                out.append(3)
-                zeros = 0
-            out.append(x)
-            zeros = zeros + 1 if x == 0 else 0
-        return b"\0\0\0\1" + bytes([head]) + bytes(out)
-
-
-def rest(b, o):
-    """copy up to and with the stop bit"""
-    bits = "".join(f"{x:08b}" for x in b.b).rstrip("0")
-    o.v += [int(x) for x in bits[b.p:]]
+from bitstream import BitReader, BitWriter, escape, nal_units, unescape
+from mkjob import sps
 
 
 def paired(nals):
@@ -50,7 +19,7 @@ def paired(nals):
     for n in nals:
         if n[0] & 31 in (1, 5):
             group = refs if n[0] >> 5 & 3 else others
-            if Bits(n[1:]).ue() == 0:
+            if BitReader(unescape(n[1:])).ue() == 0:
                 group.append([])
             group[-1].append(n)
         elif n[0] & 31 in (7, 8):
@@ -68,13 +37,13 @@ def mixed(fields, frames, every):
     pictures = []
     for n in frames:
         if n[0] & 31 == 1:
-            if Bits(n[1:]).ue() == 0:
+            if BitReader(unescape(n[1:])).ue() == 0:
                 pictures.append([])
             if pictures:
                 pictures[-1].append(n)
     k = 0
     for n in fields:
-        if n[0] & 31 in (1, 5) and Bits(n[1:]).ue() == 0:
+        if n[0] & 31 in (1, 5) and BitReader(unescape(n[1:])).ue() == 0:
             if k and k % every == 0 and pictures:
                 yield from ((x, False) for x in pictures.pop(0))
             k += 1
@@ -89,14 +58,17 @@ def main():
         mbaff = 1 - their["fmo"]
     nals = paired(nal_units(open(sys.argv[1], "rb").read()))
     for n, field in mixed(nals, other, int(sys.argv[4]) if len(sys.argv) > 4 else 4):
-        t, b, o = n[0] & 31, Bits(n[1:]), Out()
+        t, b, o = n[0] & 31, BitReader(unescape(n[1:])), BitWriter()
         if t == 7:
             S["profile"] = b.u(8)
-            o.u(S["profile"], 8), o.u(b.u(8) & 0x3f, 8), o.u(max(b.u(8), 30), 8), o.ue(b.ue())
+            o.u(8, S["profile"])
+            o.u(8, b.u(8) & 0x3f)
+            o.u(8, max(b.u(8), 30))
+            o.ue(b.ue())
             if S["profile"] == 100:
                 for _ in range(3):
                     o.ue(b.ue())
-                o.u(b.u(2), 2)
+                o.u(2, b.u(2))
             S["fn"] = b.ue()
             o.ue(S["fn"])
             S["poct"] = b.ue()
@@ -104,15 +76,25 @@ def main():
             if S["poct"] == 0:
                 S["poc"] = b.ue()
                 o.ue(S["poc"])
-            o.ue(b.ue()), o.u(b.u(1), 1), o.ue(b.ue()), o.ue(b.ue())        # references, gaps, width, height
-            b.u(1), b.u(1)
-            o.u(0, 1), o.u(mbaff, 1), o.u(1, 1)                              # fields, MBAFF, direct 8x8
-            rest(b, o)
-            out.append(o.nal(n[0]))
+            # references, gaps, width, height
+            o.ue(b.ue())
+            o.u(1, b.u(1))
+            o.ue(b.ue())
+            o.ue(b.ue())
+            b.u(1)
+            b.u(1)
+            # fields, MBAFF, direct 8x8
+            o.u(1, 0)
+            o.u(1, mbaff)
+            o.u(1, 1)
+            o.bits += b.rest()
+            out.append(b"\0\0\0\1" + n[:1] + escape(o.bytes()))
         elif t in (1, 5):
             first = b.ue()
             k += first == 0 and field
-            o.ue(first), o.ue(b.ue()), o.ue(b.ue())
+            o.ue(first)
+            o.ue(b.ue())
+            o.ue(b.ue())
             b.u((S["fn"] if field else their["l2fn"]) + 4)
             if not field and mbaff:
                 b.u(1)
@@ -120,20 +102,22 @@ def main():
             if first == 0 and not (k & 1 and field):
                 S["cur"] = 0 if t == 5 else (S["cur"] + S["was"]) % (1 << S["fn"] + 4)
             S["was"] = 1 if ref else 0
-            o.u(S["cur"], S["fn"] + 4), o.u(int(field), 1)
+            o.u(S["fn"] + 4, S["cur"])
+            o.u(1, int(field))
             if field:
-                o.u(k & 1, 1)
+                o.u(1, k & 1)
             if t == 5:
                 o.ue(b.ue())
             if not field and S["poct"] == 0:
-                o.u(b.u(their["l2poc"] + 4) % (1 << S["poc"] + 4), S["poc"] + 4)
+                o.u(S["poc"] + 4, b.u(their["l2poc"] + 4) % (1 << S["poc"] + 4))
                 if mbaff:               # x264 sends the bottom field's count, our PPS does not
                     b.se()
-            rest(b, o)
-            out.append(o.nal(n[0]))
+            o.bits += b.rest()
+            out.append(b"\0\0\0\1" + n[:1] + escape(o.bytes()))
         elif t == 8:
             out.append(b"\0\0\0\1" + n)
     open(sys.argv[2], "wb").write(b"".join(out))
 
 
-main()
+if __name__ == "__main__":
+    main()
