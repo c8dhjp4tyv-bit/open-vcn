@@ -1,45 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* Encoder packets and rate control.  A job is a list of packets: size in
- * bytes, number, contents.  The numbers are those of Mesa's ac_vcn_enc.c for
- * VCN 2. */
+ * bytes, number, contents. */
+#include "driver.h"
 #include "encode.h"
 
 #define MAGIC 0x4f56454e
-
-enum {
-    OP_INITIALIZE = 0x01000001,
-    OP_CLOSE = 0x01000002,
-    OP_ENCODE = 0x01000003,
-    OP_INIT_RATE = 0x01000004,
-    OP_PRESET_FIRST = 0x01000006,
-    OP_PRESET_LAST = 0x01000009,
-    OP_WRITE_MEMORY = 0x33000001,
-    P_SESSION = 1,
-    P_TASK = 2,
-    P_INIT = 3,
-    P_LAYERS = 4,
-    P_LAYER = 5,
-    P_RATE_SESSION = 6,
-    P_RATE_LAYER = 7,
-    P_RATE_PICTURE = 8,
-    P_QUALITY = 9,
-    P_HEADER = 0xb,
-    P_INPUT = 0xc,
-    P_OUTPUT = 0xd,
-    P_PICTURE = 0xf,
-    P_REFRESH = 0x10,
-    P_QP_MAP = 0x14,
-    P_CONTEXT = 0x11,
-    P_STREAM = 0x12,
-    P_FEEDBACK = 0x15,
-    P_RATE_PICTURE_EX = 0x1d,
-    P_H264_SLICES = 0x200001,
-    P_H264_MISC = 0x200002,
-    P_H264_DEBLOCK = 0x200004,
-    P_HEVC_SLICES = 0x100001,
-    P_HEVC_MISC = 0x100002,
-    P_HEVC_DEBLOCK = 0x100003,
-};
 
 static struct encoder enc;
 static struct addr session;

@@ -2,6 +2,7 @@
 /* HEVC encoder, 8 and 10 bit.  Several stages work on
  * different 64x64 blocks at the same time.  The firmware moves them on by one
  * block in each step.  "?" as in engine.c. */
+#include "driver.h"
 #include "enc_engine.h"
 
 /* Weight of a bit against distortion for each QP, divided by 4, in key pictures:
@@ -615,31 +616,22 @@ static void start_bits(const struct shape *s, u32 n)
 
 static void header_gap(struct encoder *e, u32 what, u32 first, int qp_delta)
 {
-    enum {
-        FIRST_SLICE = 0x10001,
-        SEGMENT = 0x10002,
-        QP_DELTA = 0x10003,
-        SAO = 0x10004,
-        ACROSS = 0x10005,
-        ADDRESS = 0x10006,
-        DEPENDENT = 0x10007
-    };
     u32 blocks = (e->init.width >> 6) * ((e->init.height + 63) >> 6), bits = 0;
 
-    if (what == FIRST_SLICE)
+    if (what == HEVC_GAP_FIRST_SLICE)
         push(first ? 0 : 1, 1);
-    if (first && (what == SEGMENT || what == DEPENDENT))
+    if (first && (what == HEVC_GAP_SEGMENT || what == HEVC_GAP_DEPENDENT))
         push(0, 1);
-    if (first && (what == SEGMENT || what == ADDRESS)) {
+    if (first && (what == HEVC_GAP_SEGMENT || what == HEVC_GAP_ADDRESS)) {
         while (blocks > 1u << bits)
             bits++;
         push(first, bits);
     }
-    if (what == QP_DELTA)
+    if (what == HEVC_GAP_QP_DELTA)
         push_ue(qp_delta > 0 ? 2 * (u32)qp_delta - 1 : 2 * (u32)-qp_delta);
-    if (what == SAO) /* luma, chroma */
+    if (what == HEVC_GAP_SAO) /* luma, chroma */
         push(e->hevc.deblock.no_sao ? 0 : 3, 2);
-    if (what == ACROSS && !(e->hevc.deblock.off && e->hevc.deblock.no_sao))
+    if (what == HEVC_GAP_ACROSS && !(e->hevc.deblock.off && e->hevc.deblock.no_sao))
         push(e->hevc.deblock.across_slices ? 1 : 0, 1);
 }
 
