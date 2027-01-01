@@ -4,9 +4,9 @@
 
 #include "vcn.h"
 
-#define HEADER_DWORDS 16u
-#define HEADER_STEPS  16u
-#define LAYERS        4u /* temporal */
+#define HEADER_DWORDS 16
+#define HEADER_STEPS  16
+#define LAYERS        4 /* temporal */
 
 /* What the driver's packets say.  It sends most of them only once, so this
  * lives in the session buffer between two jobs.  Each member is one packet, with its
@@ -58,7 +58,7 @@ struct encoder {
             u32 across_slices, off, beta, tc, cb_offset, cr_offset, no_sao;
         } deblock;
     } hevc;
-    u32 header[HEADER_DWORDS + 2u * HEADER_STEPS];
+    u32 header[HEADER_DWORDS + 2 * HEADER_STEPS];
     struct {
         u32 type, max_size, luma_hi, luma_lo, chroma_hi, chroma_lo, luma_pitch, chroma_pitch,
             tiling, reference, output;
@@ -94,13 +94,13 @@ struct encoder {
     u32 detail[64][2], since_full;
 };
 
-#define STANDARD_HEVC 0u
-#define STANDARD_H264 1u
-#define PACKING_NV12  0u
-#define PACKING_P010  1u
-#define PACKING_RGB   4u /* 4, 7: 8 bit, 5, 8: 10 bit */
-#define PICTURE_P     1u
-#define PICTURE_I     2u
+#define STANDARD_HEVC 0
+#define STANDARD_H264 1
+#define PACKING_NV12  0
+#define PACKING_P010  1
+#define PACKING_RGB   4 /* 4, 7: 8 bit, 5, 8: 10 bit */
+#define PICTURE_P     1
+#define PICTURE_I     2
 
 struct encoder_result {
     u32 bytes, padding;

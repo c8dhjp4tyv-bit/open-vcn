@@ -5,16 +5,16 @@
 #include "vcn.h"
 
 /* Core ports: syntax elements, slice and block events. */
-#define PORT_UE          0u
-#define PORT_SE          1u
-#define PORT_U(n)        (((n) << 8) | 2u)
-#define PORT_NAL_READY   4u
-#define PORT_CABAC_START 6u
-#define PORT_BYTE        0x800u /* next byte of the data as it is */
+#define PORT_UE          0
+#define PORT_SE          1
+#define PORT_U(n)        (((n) << 8) | 2)
+#define PORT_NAL_READY   4
+#define PORT_CABAC_START 6
+#define PORT_BYTE        0x800 /* next byte of the data as it is */
 /* A block starts in two steps: say which one comes next, then name what is around it. */
-#define PORT_NEXT_BLOCK_VP9(x, y, next)  (((next) << 24) | ((y) << 16) | ((x) << 8) | 8u)
-#define PORT_NEXT_BLOCK_HEVC(x, y, next) (((next) << 24) | ((y) << 16) | ((x) << 8) | 9u)
-#define PORT_START_BLOCK                 0xau
+#define PORT_NEXT_BLOCK_VP9(x, y, next)  (((next) << 24) | ((y) << 16) | ((x) << 8) | 8)
+#define PORT_NEXT_BLOCK_HEVC(x, y, next) (((next) << 24) | ((y) << 16) | ((x) << 8) | 9)
+#define PORT_START_BLOCK                 0xa
 #define BLOCK_NUMBER(n)                  ((n) << 8)
 #define BLOCK_TILE_TOP                   BIT(14) /* first row of the tile */
 #define BLOCK_TILE_BOTTOM                BIT(15) /* last row of the tile */
@@ -45,7 +45,7 @@ void buffers(const struct setting *s, u32 count);
 #define BUFFERS(list) buffers(list, sizeof(list) / sizeof(list[0]))
 
 /* The size of a line buffer: lines and a kind (?). */
-static inline u32 lines(u32 n) { return (n << 4) | 6u; }
+static inline u32 lines(u32 n) { return (n << 4) | 6; }
 void line_buffer(u32 r, u32 size_r, u32 tag, u32 start, u32 count);
 void indexed_line_buffer(u32 index, u32 size_index, u32 tag, u32 start, u32 count);
 

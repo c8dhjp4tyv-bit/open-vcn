@@ -4,7 +4,7 @@
  * VCN 2. */
 #include "encode.h"
 
-#define MAGIC 0x4f56454eu
+#define MAGIC 0x4f56454e
 
 enum {
     OP_INITIALIZE = 0x01000001,
@@ -49,16 +49,16 @@ static void load_session(void)
 {
     u32 p = map_data(session.lo, session.hi), i;
 
-    for (i = 0; i < sizeof(enc) / 4u; i++)
-        ((u32 *)&enc)[i] = MEM32(p + i * 4u);
+    for (i = 0; i < sizeof(enc) / 4; i++)
+        ((u32 *)&enc)[i] = MEM32(p + i * 4);
 }
 
 static void save_session(void)
 {
     u32 p = map_data(session.lo, session.hi), i;
 
-    for (i = 0; i < sizeof(enc) / 4u; i++)
-        MEM32(p + i * 4u) = ((u32 *)&enc)[i];
+    for (i = 0; i < sizeof(enc) / 4; i++)
+        MEM32(p + i * 4) = ((u32 *)&enc)[i];
     flush_data();
 }
 
@@ -66,7 +66,7 @@ static void clear_session(void)
 {
     u32 i;
 
-    for (i = 0; i < sizeof(enc) / 4u; i++)
+    for (i = 0; i < sizeof(enc) / 4; i++)
         ((u32 *)&enc)[i] = 0;
 }
 
@@ -83,26 +83,26 @@ static int qp_step(u32 a, u32 b)
 {
     int step = 0;
 
-    if (a == 0u || b == 0u)
+    if (a == 0 || b == 0)
         return 0;
-    while (a >= 0x4000000u || b >= 0x4000000u) {
+    while (a >= 0x4000000 || b >= 0x4000000) {
         a >>= 1;
         b >>= 1;
-        if (a == 0u)
+        if (a == 0)
             a = 1;
-        if (b == 0u)
+        if (b == 0)
             b = 1;
     }
-    while (a >= 2u * b) {
+    while (a >= 2 * b) {
         b <<= 1;
         step += 6;
     }
-    while (b >= 2u * a) {
+    while (b >= 2 * a) {
         a <<= 1;
         step -= 6;
     }
     /* what is left is between 1/2 and 2; 9/8 is one step */
-    while (a < 1024u || b < 1024u) {
+    while (a < 1024 || b < 1024) {
         a <<= 1;
         b <<= 1;
     }
@@ -121,20 +121,20 @@ static int qp_step(u32 a, u32 b)
  * complex the video is.  What was spent too much is saved over 24 pictures. */
 static u32 bits_per_picture(u32 n)
 {
-    return enc.rate_layer[n].bits_per_picture > 0xffffffu ? 0xffffffu
-                                                          : enc.rate_layer[n].bits_per_picture;
+    return enc.rate_layer[n].bits_per_picture > 0xffffff ? 0xffffff
+                                                         : enc.rate_layer[n].bits_per_picture;
 }
 
 static u32 choose_qp(u32 intra)
 {
-    u32 n = enc.layer, k = intra ? 0u : 1u, target = bits_per_picture(n),
+    u32 n = enc.layer, k = intra ? 0 : 1, target = bits_per_picture(n),
         limit = enc.rate_layer[n].peak_bits_per_picture;
     int qp = (int)enc.rate_picture[n].qp[k], low = (int)enc.rate_picture[n].range[k].min;
     int high = (int)enc.rate_picture[n].range[k].max, surplus = (int)enc.surplus[n], goal;
 
     if (high <= 0 || high > 51)
         high = 51;
-    if (enc.rate_session.method != 0u && target != 0u) {
+    if (enc.rate_session.method != 0 && target != 0) {
         goal = (int)target - surplus / 24;
         if (surplus > 12 * (int)target)
             goal -= (surplus - 12 * (int)target) / 4;
@@ -162,18 +162,18 @@ static u32 choose_qp(u32 intra)
              * It may cost more when the others are cheap. */
             if (intra && enc.last_bits[n][1] && (int)enc.last_qp[n][1] < qp) {
                 int least =
-                    (int)enc.last_qp[n][0] + qp_step(enc.last_bits[n][0], (u32)goal * 5u / 3u);
+                    (int)enc.last_qp[n][0] + qp_step(enc.last_bits[n][0], (u32)goal * 5 / 3);
 
                 qp = (int)enc.last_qp[n][1] > least ? (int)enc.last_qp[n][1]
                      : least < qp                   ? least
                                                     : qp;
             }
-        } else if (enc.last_bits[n][1u - k]) {
-            qp = (int)enc.last_qp[n][1u - k] + (intra ? 0 : 2);
+        } else if (enc.last_bits[n][1 - k]) {
+            qp = (int)enc.last_qp[n][1 - k] + (intra ? 0 : 2);
         } else { /* first picture: guess from bits per block */
             u32 blocks = (enc.init.width >> 4) * (enc.init.height >> 4);
 
-            qp = 30 - qp_step((u32)goal, blocks * 80u);
+            qp = 30 - qp_step((u32)goal, blocks * 80);
         }
         if (low < 4) /* below that only the file grows */
             low = 4;
@@ -191,7 +191,7 @@ static u32 choose_qp(u32 intra)
 
 static void count_bits(u32 intra, u32 qp, u32 bits)
 {
-    u32 n = enc.layer, k = intra ? 0u : 1u, target = bits_per_picture(n);
+    u32 n = enc.layer, k = intra ? 0 : 1, target = bits_per_picture(n);
     int most = (int)(target << 4), surplus = (int)enc.surplus[n];
 
     enc.last_qp[n][k] = qp;
@@ -210,13 +210,13 @@ static void count_bits(u32 intra, u32 qp, u32 bits)
 static int format_supported(void)
 {
     u32 packing = enc.input.packing, rgb = packing >= PACKING_RGB,
-        deep = packing == PACKING_P010 || packing == 5u || packing == 8u;
+        deep = packing == PACKING_P010 || packing == 5 || packing == 8;
 
     if (packing > 8u || !((0x1b3u >> packing) & 1u) || enc.input.depth != deep ||
         enc.input.space != rgb || enc.input.subsampling != rgb)
         return 0;
-    return enc.output.depth == 0u ||
-           (enc.output.depth == 1u && deep && enc.init.standard == STANDARD_HEVC);
+    return enc.output.depth == 0 ||
+           (enc.output.depth == 1 && deep && enc.init.standard == STANDARD_HEVC);
 }
 
 static void encode_picture(u32 vmid, u32 task, u32 feedbacks)
@@ -235,15 +235,15 @@ static void encode_picture(u32 vmid, u32 task, u32 feedbacks)
         return;
     p = map_data(enc.feedback.address_lo, enc.feedback.address_hi);
     MEM32(p) = task;
-    MEM32(p + 4u) = ok;
-    MEM32(p + 8u) = 1;
-    MEM32(p + 12u) = 0;
-    MEM32(p + 16u) = 1;
-    MEM32(p + 20u) = enc.stream.offset;
-    MEM32(p + 24u) = r.bytes;
-    MEM32(p + 28u) = 0;
-    MEM32(p + 32u) = r.padding;
-    MEM32(p + 36u) = 0;
+    MEM32(p + 4) = ok;
+    MEM32(p + 8) = 1;
+    MEM32(p + 12) = 0;
+    MEM32(p + 16) = 1;
+    MEM32(p + 20) = enc.stream.offset;
+    MEM32(p + 24) = r.bytes;
+    MEM32(p + 28) = 0;
+    MEM32(p + 32) = r.padding;
+    MEM32(p + 36) = 0;
     flush_data();
 }
 
@@ -252,44 +252,44 @@ static void copy(u32 *to, u32 count, u32 p, u32 have)
     u32 i;
 
     for (i = 0; i < count && i < have; i++)
-        to[i] = MEM32(p + i * 4u);
+        to[i] = MEM32(p + i * 4);
 }
 
-#define TAKE(member) copy((u32 *)&enc.member, sizeof(enc.member) / 4u, p + 8u, words)
+#define TAKE(member) copy((u32 *)&enc.member, sizeof(enc.member) / 4, p + 8, words)
 
 void encode_ib(u32 vmid, u32 lo, u32 hi, u32 dwords)
 {
     u32 at = 0, task = 0, feedbacks = 0, open = 0, i;
 
-    if (dwords > 0x10000u)
+    if (dwords > 0x10000)
         return;
     set_job_memory(vmid);
-    while (at + 1u < dwords) {
+    while (at + 1 < dwords) {
         u32 where = lo + (at << 2), p = map_encoder_ib(vmid, where, hi + (where < lo));
-        u32 size = MEM32(p), id = MEM32(p + 4u), words = (size >> 2) - 2u;
+        u32 size = MEM32(p), id = MEM32(p + 4), words = (size >> 2) - 2;
 
-        if (size < 8u || (size & 3u) || size > 0x2000u || at + (size >> 2) > dwords)
+        if (size < 8 || (size & 3) || size > 0x2000 || at + (size >> 2) > dwords)
             break;
         at += size >> 2;
-        if (id == OP_WRITE_MEMORY && words >= 3u)
-            write_memory(MEM32(p + 8u), MEM32(p + 12u), MEM32(p + 16u));
+        if (id == OP_WRITE_MEMORY && words >= 3)
+            write_memory(MEM32(p + 8), MEM32(p + 12), MEM32(p + 16));
         if (id != P_SESSION && !open)
             continue; /* Vulkan starts with a packet of its own */
         switch (id) {
         case P_SESSION:
             if (open)
                 save_session();
-            session.hi = MEM32(p + 12u);
-            session.lo = MEM32(p + 16u);
+            session.hi = MEM32(p + 12);
+            session.lo = MEM32(p + 16);
             load_session();
             if (enc.magic != MAGIC)
                 clear_session();
-            enc.layer &= LAYERS - 1u; /* applications can write to this memory */
+            enc.layer &= LAYERS - 1; /* applications can write to this memory */
             open = 1;
             break;
         case P_TASK:
-            task = MEM32(p + 12u);
-            feedbacks = MEM32(p + 16u);
+            task = MEM32(p + 12);
+            feedbacks = MEM32(p + 16);
             break;
         case OP_INITIALIZE:
             clear_session();
@@ -300,23 +300,23 @@ void encode_ib(u32 vmid, u32 lo, u32 hi, u32 dwords)
         case OP_ENCODE: encode_picture(vmid, task, feedbacks); break;
         case P_INIT: TAKE(init); break;
         case P_RATE_SESSION: TAKE(rate_session); break;
-        case P_LAYERS: enc.layers = MEM32(p + 12u); break;
+        case P_LAYERS: enc.layers = MEM32(p + 12); break;
         case P_LAYER: /* drivers also name layers without a rate of their own */
-            enc.layer = MEM32(p + 8u);
+            enc.layer = MEM32(p + 8);
             if (enc.layers && enc.layer >= enc.layers)
-                enc.layer = enc.layers - 1u;
+                enc.layer = enc.layers - 1;
             if (enc.layer >= LAYERS)
-                enc.layer = LAYERS - 1u;
+                enc.layer = LAYERS - 1;
             break;
         case P_RATE_LAYER: TAKE(rate_layer[enc.layer]); break;
         case P_RATE_PICTURE_EX: TAKE(rate_picture[enc.layer]); break;
         case P_INPUT: TAKE(input); break;
         case P_OUTPUT: TAKE(output); break;
         case P_RATE_PICTURE: /* older form: one value for all types */
-            for (i = 0; i < 3u; i++) {
-                enc.rate_picture[enc.layer].qp[i] = MEM32(p + 8u);
-                enc.rate_picture[enc.layer].range[i].min = MEM32(p + 12u);
-                enc.rate_picture[enc.layer].range[i].max = MEM32(p + 16u);
+            for (i = 0; i < 3; i++) {
+                enc.rate_picture[enc.layer].qp[i] = MEM32(p + 8);
+                enc.rate_picture[enc.layer].range[i].min = MEM32(p + 12);
+                enc.rate_picture[enc.layer].range[i].max = MEM32(p + 16);
             }
             break;
         case P_QUALITY: TAKE(quality); break;

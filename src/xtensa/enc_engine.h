@@ -6,11 +6,11 @@
 #include "engine.h"
 
 /* What to wait for in MDM_ENC_PIPE_BUSY. */
-#define BUSY_ANY           0x1fff003fu
+#define BUSY_ANY           0x1fff003f
 #define BUSY_FETCH         (BUSY_RD_CUR | BUSY_RD_REF)
 #define BUSY_WRITER        (BUSY_SDB | BUSY_ENT | BUSY_ENT_HEADER)
 #define BUSY_PIPE          (BUSY_IME | BUSY_SIT | BUSY_WRITER)
-#define ACTIVITY_ON        0x6000000u /* in VCN_ACTIVITY_CTRL: measure how busy each block is */
+#define ACTIVITY_ON        0x6000000 /* in VCN_ACTIVITY_CTRL: measure how busy each block is */
 #define ACTIVITY_RULE(ten) ((ten) ? 0xf917020cu : 0xfa97020cu) /* in VCN_ACTIVITY_RULE (?) */
 
 extern const u32 qp_weights[52];
