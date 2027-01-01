@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* What the H.264 and the HEVC encoder share: clocks, surfaces and the bit
  * writer.  "?" as in engine.c. */
+#include "driver.h"
 #include "enc_engine.h"
 
 /* The usual weight of a bit for each QP: 2 to the power of (QP - 12) / 6, rounded. */
@@ -292,7 +293,6 @@ void fill_byte(void)
 int write_header(struct encoder *e, void (*gap)(struct encoder *, u32, u32, int), u32 first,
                  int qp_delta)
 {
-    enum { STEP_END = 0, STEP_COPY = 1 };
     u32 step, at = 0;
 
     wr(VCN_WRITER_MODE, 0x180);
@@ -302,9 +302,9 @@ int write_header(struct encoder *e, void (*gap)(struct encoder *, u32, u32, int)
         u32 what = e->header[HEADER_DWORDS + 2 * step],
             bits = e->header[HEADER_DWORDS + 2 * step + 1];
 
-        if (what == STEP_END)
+        if (what == HEADER_END)
             break;
-        if (what != STEP_COPY) {
+        if (what != HEADER_COPY) {
             gap(e, what, first, qp_delta);
             continue;
         }

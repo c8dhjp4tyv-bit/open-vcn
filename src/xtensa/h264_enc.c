@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* H.264 encoder.  The engine does the work block by block; the firmware sets
  * it up, starts each block and writes the slice header.  "?" as in engine.c. */
+#include "driver.h"
 #include "enc_engine.h"
 
 /* Motion search: how many candidates to try and how far to refine. */
@@ -256,9 +257,9 @@ static void picture(struct encoder *e, u32 w, u32 h, u32 p_picture)
 static void header_gap(struct encoder *e, u32 what, u32 first, int qp_delta)
 {
     (void)e;
-    if (what == 0x20000)
+    if (what == H264_GAP_FIRST_MB)
         push_ue(first);
-    if (what == 0x20001)
+    if (what == H264_GAP_QP_DELTA)
         push_ue(qp_delta > 0 ? 2 * (u32)qp_delta - 1 : 2 * (u32)-qp_delta);
 }
 
