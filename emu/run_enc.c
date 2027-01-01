@@ -574,8 +574,9 @@ static void start_ring(const char *trace)
     const uint64_t at = base + RING_OFFSET;
 
     if (mode == MODE_NATIVE) {
-        device_write(UVD_RB_RPTR, 0);
-        device_write(UVD_RB_WPTR, 0);
+        /* The firmware already looks at the driver's ring, which still has old jobs.  Go on
+         * where it stands: with new positions they would run again. */
+        ring_pos = device_read(UVD_RB_WPTR) % RING_DWORDS;
         device_write(UVD_RB_BASE_LO, (uint32_t)at);
         device_write(UVD_RB_BASE_HI, (uint32_t)(at >> 32));
         device_write(UVD_RB_SIZE, RING_DWORDS);
