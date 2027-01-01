@@ -100,13 +100,13 @@ this open-vcn notes in the session buffer which slots hold field pairs.
 
 The motion of a picture is kept for later B pictures, 128 bytes for each macroblock and 64 from
 level 3.1 on. That of the bottom field comes behind that of the top field, at a multiple of 256
-bytes: R=0x38f and R=0x363 drop the low 8 bits without a word. Without the padding, a 720x480
-picture has the bottom field one macroblock too early. Then the end of the top field is lost,
-and direct blocks of bottom fields take the motion of a neighbour. Sizes like 640x480 fit by
-chance.
+bytes: `VCN_MOTION_WRITE_OFFSET` and `VCN_MOTION_READ_OFFSET` ignore the low 8 bits. Without the
+padding, a 720x480 picture has the bottom field one macroblock too early. Then the end of the top
+field is lost, and direct blocks of bottom fields take the motion of a neighbour. Sizes like
+640x480 fit by chance.
 
-In the lists of references (R=0x4d5 and R=0x4e5, a byte for each entry), bit 7 marks a long-term
-picture. Temporal direct blocks need it: they take the motion to such a picture as it is, and
+In the lists of references (`VCN_REF_LIST0` and `VCN_REF_LIST1`, a byte for each entry), bit 7
+marks a long-term picture. Temporal direct blocks need it: they take the motion to such a picture as it is, and
 scale all other motion by the distance in time (8.4.1.2.3 in the H.264 standard).
 
 `scripts/mkstreams_interlaced.sh` makes streams for both.
