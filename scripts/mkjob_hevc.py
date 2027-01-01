@@ -10,32 +10,7 @@ import os
 import struct
 import sys
 
-
-class Bits:
-    def __init__(s, b):
-        s.b = b.replace(b"\0\0\3", b"\0\0") + b"\0" * 8
-        s.p = 0
-
-    def u(s, n):
-        v = 0
-        for _ in range(n):
-            v = v << 1 | (s.b[s.p >> 3] >> (7 - (s.p & 7)) & 1)
-            s.p += 1
-        return v
-
-    def ue(s):
-        z = 0
-        while not s.u(1):
-            z += 1
-        return (1 << z) - 1 + s.u(z)
-
-    def se(s):
-        k = s.ue()
-        return (k + 1) // 2 if k & 1 else -(k // 2)
-
-
-def al(v, a):
-    return (v + a - 1) // a * a
+from bitstream import BitReader, align, nal_units, unescape
 
 
 def st_rps(b, idx, sets, num):
@@ -102,11 +77,12 @@ def ptl(b, layers):
     if layers:
         b.u(2 * (8 - layers))
     for a, c in f:
-        b.u(88 if a else 0), b.u(8 if c else 0)
+        b.u(88 if a else 0)
+        b.u(8 if c else 0)
 
 
 def sps(d):
-    b, s = Bits(d), {}
+    b, s = BitReader(unescape(d)), {}
     b.u(4)
     ml = b.u(3)
     b.u(1)
@@ -119,7 +95,8 @@ def sps(d):
     s["bdl"], s["bdc"], s["l2poc"] = b.ue(), b.ue(), b.ue()
     for _ in range(ml + 1 if b.u(1) else 1):
         s["dpbm1"] = b.ue()
-        b.ue(), b.ue()
+        b.ue()
+        b.ue()
     s["mincb"], s["dcb"], s["mintb"], s["dtb"], s["hinter"], s["hintra"] = (b.ue() for _ in range(6))
     s["sl"] = b.u(1)
     s["lists"] = scaling_lists(b) if s["sl"] and b.u(1) else default_lists()
@@ -138,8 +115,9 @@ def sps(d):
 
 
 def pps(d):
-    b, p = Bits(d), {}
-    b.ue(), b.ue()
+    b, p = BitReader(unescape(d)), {}
+    b.ue()
+    b.ue()
     p["dep"], p["outf"], p["extra"], p["sdh"], p["cinit"] = b.u(1), b.u(1), b.u(3), b.u(1), b.u(1)
     p["l0"], p["l1"], p["qp"], p["cip"], p["tskip"], p["cuqpd"] = b.ue(), b.ue(), b.se(), b.u(1), b.u(1), b.u(1)
     p["dqd"] = b.ue() if p["cuqpd"] else 0
@@ -174,25 +152,21 @@ def tiles(p, sizes, count, n, total):
 def main():
     data = open(sys.argv[1], "rb").read()
     limit = int(sys.argv[3]) if len(sys.argv) > 3 else 1000
-    pos, i = [], data.find(b"\0\0\1")
-    while i >= 0:
-        pos.append(i)
-        i = data.find(b"\0\0\1", i + 3)
     S = P = None
     frames, prev = [], 0
-    for k, a in enumerate(pos):
-        n = data[a + 3:pos[k + 1] if k + 1 < len(pos) else len(data)].rstrip(b"\0")
+    for n in nal_units(data):
         t, tid = n[0] >> 1 & 63, (n[1] & 7) - 1
         if t == 33:
             S = sps(n[2:])
         elif t == 34:
             P = pps(n[2:])
         elif t < 32:
-            b = Bits(n[2:300])
+            b = BitReader(unescape(n[2:300]))
             if b.u(1):
                 if 16 <= t <= 23:
                     b.u(1)
-                b.ue(), b.u(P["extra"])
+                b.ue()
+                b.u(P["extra"])
                 st, poc, rps, bits, sidx = b.ue(), 0, [], 0, 0
                 if P["outf"]:
                     b.u(1)
@@ -208,9 +182,9 @@ def main():
                     poc = msb + lsb
                     num = len(S["rps"])
                     if not b.u(1):
-                        q = b.p
+                        q = b.pos
                         rps = st_rps(b, num, S["rps"], num)
-                        bits = b.p - q
+                        bits = b.pos - q
                     elif num > 1:
                         sidx = b.u((num - 1).bit_length())
                         rps = S["rps"][sidx]
@@ -232,9 +206,9 @@ def main():
     last = -1
     swz = int(os.environ.get("SWIZZLE", "0"))
     mode = 0 if swz else 1
-    pitch, dh = al(W, 256), al(H, 256 if swz else 32)
-    align = 64 if deep else 32
-    dpb = al(al(W, align) * al(H, align) * (9 if deep else 6) // 4, 256) * nr
+    pitch, dh = align(W, 256), align(H, 256 if swz else 32)
+    grid = 64 if deep else 32
+    dpb = align(align(W, grid) * align(H, grid) * (9 if deep else 6) // 4, 256) * nr
     dt = pitch * dh * 3 // (1 if deep else 2)
     ctx = ((W + 255) // 16) * ((H + 255) // 16) * 16 * nr + 52 * 1024
     if deep:
@@ -253,11 +227,11 @@ def main():
         free = set(range(nr)) - set(have.values())
         slot = min(free, key=lambda x: (x <= last, x)) if more else min(free)
         last = slot
-        bs = f["bs"].ljust(al(len(f["bs"]), 128), b"\0")
+        bs = f["bs"].ljust(align(len(f["bs"]), 128), b"\0")
         dec = struct.pack("<18I", 0x10, 0, W, H, len(bs), dpb, dt, 0, 0, ctx, 0x20000, 0, 0, 0, 0, 0, 0, 0xA1F)
-        dec += struct.pack("<7I", al(W, align), al(H, 64), 0, 0, mode, 0, 0)
+        dec += struct.pack("<7I", align(W, grid), align(H, 64), 0, 0, mode, 0, 0)
         dec += struct.pack("<11I", pitch, pitch // 2, 0, swz, mode, 0, 0, 0, 0, 0, 0)
-        dec += struct.pack("<6I", pitch * dh * (2 if deep else 1), 0, 0, 0, 0, al(W // 2, 32))
+        dec += struct.pack("<6I", pitch * dh * (2 if deep else 1), 0, 0, 0, 0, align(W // 2, 32))
         dec = dec.ljust(192, b"\0")
         sf = (s["sl"] | s["amp"] << 1 | s["sao"] << 2 | s["pcm"] << 3 | s["pcmf"][4] << 4 | s["lt"] << 5 |
               s["tmvp"] << 6 | s["sis"] << 7 | bool(f["bits"]) << 11)
@@ -295,4 +269,5 @@ def main():
     print(f"{sys.argv[2]}: {W}x{H} pitch {pitch} height {dh} frames {len(frames)}:", "; ".join(info[:5]))
 
 
-main()
+if __name__ == "__main__":
+    main()

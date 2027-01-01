@@ -9,15 +9,28 @@
 S="$(cd "$(dirname "$0")" && pwd)"; mkdir -p "$S/../work/streams" && cd "$S/../work/streams" || exit 1
 URL=https://fate-suite.ffmpeg.org/h264-conformance
 
-fields() { n=fields_$1; size=$2; shift 2     # size of a field; only spatial direct blocks stay valid in mkpaff.py
-  ffmpeg -v error -y -f lavfi -i "testsrc2=size=$size:rate=50,noise=alls=12:allf=t" -frames:v 14 -pix_fmt yuv420p -c:v libx264 \
-    -threads 1 -profile:v high -coder 0 -qp 28 -refs 3 -bf 2 "$@" -bsf:v h264_mp4toannexb \
-    -x264-params "scenecut=0:weightp=0:weightb=0:b-adapt=0:b-pyramid=0:direct=spatial" -f h264 $n.tmp &&
-  python3 "$S/mkpaff.py" $n.tmp $n.h264 && python3 "$S/mkjob.py" $n.h264 $n.job >&2 && echo $n; rm -f $n.tmp; }
+# fields <name> <size of a field> [option of FFmpeg...]
+# Only spatial direct blocks stay valid in mkpaff.py.
+fields() {
+  local name=fields_$1 size=$2
+  shift 2
+  ffmpeg -v error -y -f lavfi -i "testsrc2=size=$size:rate=50,noise=alls=12:allf=t" \
+    -frames:v 14 -pix_fmt yuv420p -c:v libx264 -threads 1 -profile:v high -coder 0 -qp 28 \
+    -refs 3 -bf 2 "$@" -bsf:v h264_mp4toannexb \
+    -x264-params "scenecut=0:weightp=0:weightb=0:b-adapt=0:b-pyramid=0:direct=spatial" \
+    -f h264 "$name.tmp" &&
+    python3 "$S/mkpaff.py" "$name.tmp" "$name.h264" &&
+    python3 "$S/mkjob.py" "$name.h264" "$name.job" >&2 && echo "$name"
+  rm -f "$name.tmp"
+}
 
-jvt() { n=${1%.*}
-  [ -s $n.h264 ] || curl -sfL -o $n.h264 $URL/$1
-  echo "$2  $n.h264" | sha256sum -c --quiet >&2 && python3 "$S/mkjob.py" $n.h264 $n.job >&2 && echo $n; }
+# jvt <file> <sha256>
+jvt() {
+  local name=${1%.*}
+  [ -s "$name.h264" ] || curl -sfL -o "$name.h264" "$URL/$1"
+  echo "$2  $name.h264" | sha256sum -c --quiet >&2 &&
+    python3 "$S/mkjob.py" "$name.h264" "$name.job" >&2 && echo "$name"
+}
 
 fields 640 640x240
 fields 720 720x240

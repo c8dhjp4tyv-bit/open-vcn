@@ -11,29 +11,7 @@ import os
 import struct
 import sys
 
-
-class Bits:
-    def __init__(s, b):
-        s.b = b.replace(b"\0\0\3", b"\0\0")
-        s.p = 0
-
-    def u(s, n):
-        v = 0
-        for _ in range(n):
-            v = v << 1 | (s.b[s.p >> 3] >> (7 - (s.p & 7)) & 1)
-            s.p += 1
-        return v
-
-    def ue(s):
-        z = 0
-        while not s.u(1):
-            z += 1
-        return (1 << z) - 1 + s.u(z)
-
-    def se(s):
-        k = s.ue()
-        return (k + 1) // 2 if k & 1 else -(k // 2)
-
+from bitstream import BitReader, align, nal_units, unescape
 
 Z4 = [0, 1, 4, 8, 5, 2, 3, 6, 9, 12, 13, 10, 7, 11, 14, 15]
 Z8 = [0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21,
@@ -74,12 +52,8 @@ def matrices(b, count, base):
     return out
 
 
-def al(v, a):
-    return (v + a - 1) // a * a
-
-
 def sps(d):
-    b = Bits(d)
+    b = BitReader(unescape(d))
     s = {"profile": b.u(8)}
     b.u(8)
     s["level"] = b.u(8)
@@ -105,18 +79,16 @@ def sps(d):
 
 
 def pps(d, s):
-    b = Bits(d)
-    b.ue(), b.ue()
+    b = BitReader(unescape(d))
+    b.ue()
+    b.ue()
     p = {"cabac": b.u(1), "bfpoc": b.u(1)}
     if b.ue():
         sys.exit("slice groups are not supported")
     p["l0"], p["l1"], p["wp"], p["wb"] = b.ue(), b.ue(), b.u(1), b.u(2)
     p["qp"], p["qs"], p["cqp"], p["dbc"] = b.se(), b.se(), b.se(), b.u(1)
     p["cip"], p["rpc"], p["t8"], p["cqp2"], p["lists"] = b.u(1), b.u(1), 0, p["cqp"], s["lists"]
-    n = len(b.b) * 8 - 1
-    while not b.b[n >> 3] >> (7 - (n & 7)) & 1:
-        n -= 1
-    if b.p < n:
+    if len(b.rest()) > 1:
         p["t8"] = b.u(1)
         if b.u(1):
             p["lists"] = matrices(b, 6 + 2 * p["t8"], s["lists"])
@@ -137,13 +109,18 @@ def marking(b, s, p, t, st, ref, field):
             while b.ue() != 3:
                 b.ue()
     if (p["wp"] and st == 0) or (p["wb"] == 1 and st == 1):
-        b.ue(), b.ue()
+        b.ue()
+        b.ue()
         for k in range(lists):
             for _ in range(count[k] + 1):
                 if b.u(1):
-                    b.se(), b.se()
+                    b.se()
+                    b.se()
                 if b.u(1):
-                    b.se(), b.se(), b.se(), b.se()
+                    b.se()
+                    b.se()
+                    b.se()
+                    b.se()
     if not ref:
         return None
     if t == 5:
@@ -199,15 +176,6 @@ def poc_type_1(s, offset, f):
     return expected, expected + s["bottom"]
 
 
-def nal_units(data):
-    pos, i = [], data.find(b"\0\0\1")
-    while i >= 0:
-        pos.append(i)
-        i = data.find(b"\0\0\1", i + 3)
-    for k, a in enumerate(pos):
-        yield data[a + 3:pos[k + 1] if k + 1 < len(pos) else len(data)].rstrip(b"\0")
-
-
 def main():
     limit = int(sys.argv[3]) if len(sys.argv) > 3 else 1000
     S = P = None
@@ -219,7 +187,7 @@ def main():
         elif t == 8:
             P = pps(n[1:], S)
         elif t in (1, 5):
-            b = Bits(n[1:400])
+            b = BitReader(unescape(n[1:400]))
             first, st, _ = b.ue(), b.ue() % 5, b.ue()
             fn = b.u(S["l2fn"] + 4)
             field = 0 if S["fmo"] else b.u(1)           # 1 top, 2 bottom
@@ -243,12 +211,12 @@ def main():
     frames = frames[:limit]
     s = frames[0]["S"]
     W, H, nr = s["w"], s["h"], max(s["refs"], 1) + 1
-    dpb = al(al(W, 32) * al(H, 32) * 3 // 2, 1024) * nr
+    dpb = align(align(W, 32) * align(H, 32) * 3 // 2, 1024) * nr
     swz = int(os.environ.get("SWIZZLE", "0"))
     mode = 0 if swz else 1              # address mode: GFX10 or GFX9
-    pitch, dh = al(W, 256), al(H, 256 if swz else 32)
+    pitch, dh = align(W, 256), align(H, 256 if swz else 32)
     dt = pitch * dh * 3 // 2
-    ctx = nr * al(W // 16 * al(H // 16, 2) * 192, 256)
+    ctx = nr * align(W // 16 * align(H // 16, 2) * 192, 256)
     out = [struct.pack("<8I", 0x424A4356, W, H, pitch, dh, dt, len(frames), 0x107)]
     refs, pmsb, plsb, off, pfn, info = [], 0, 0, 0, 0, []
     for f in frames:
@@ -280,12 +248,12 @@ def main():
         else:
             slot = min(set(range(nr)) - {r["slot"] for r in refs})
             first_poc = poc
-        bs = f["bs"].ljust(al(len(f["bs"]), 128), b"\0")
+        bs = f["bs"].ljust(align(len(f["bs"]), 128), b"\0")
         dec = struct.pack("<18I", 7, 0, W, H, len(bs), dpb, dt, 0, 0, ctx, 0x20000, 0, 0, 0, 0, 0, 0,
                           0x1 | 0x2 | 0x4 | 0x8 | 0x10 | 0x200 | 0x800)
-        dec += struct.pack("<7I", al(W, 32), al(H, 64), 0, 0, mode, 0, 0)               # DPB
+        dec += struct.pack("<7I", align(W, 32), align(H, 64), 0, 0, mode, 0, 0)               # DPB
         dec += struct.pack("<11I", pitch, pitch // 2, 0, swz, mode, 0, 0, 0, 0, 0, 0)     # target
-        dec += struct.pack("<6I", pitch * dh, 0, 0, 0, 0, al(W // 2, 32))
+        dec += struct.pack("<6I", pitch * dh, 0, 0, 0, 0, align(W // 2, 32))
         dec = dec.ljust(192, b"\0")
         spsf = s["d8"] | s.get("zero", 0) << 3 | s["mbaff"] << 1 | s["fmo"] << 2 | s["gaps"] << 5 | 0x80
         ppsf = (p["t8"] | p["rpc"] << 1 | p["cip"] << 2 | p["dbc"] << 3 | p["wb"] << 4 | p["wp"] << 6 |
