@@ -20,19 +20,6 @@ python_binary_host {
     srcs: ["scripts/build_fw.py"],
 }
 
-cc_binary_host {
-    name: "open_vcn_vcntool",
-    srcs: [
-        "src/vcnfw.c",
-        "src/vcntool.c",
-    ],
-    cflags: [
-        "-Wall",
-        "-Werror",
-        "-Wextra",
-    ],
-}
-
 // The firmware file. Devices install it under the name their kernel asks for.
 genrule {
     name: "open_vcn_firmware",
@@ -42,10 +29,7 @@ genrule {
         "src/xtensa/link.ld",
         "src/xtensa/start.S",
     ],
-    tools: [
-        "open_vcn_build_fw",
-        "open_vcn_vcntool",
-    ],
+    tools: ["open_vcn_build_fw"],
     tool_files: [
         ":xtensa-linux-gnu-gcc",
         ":xtensa-linux-gnu-toolchain",
@@ -54,7 +38,6 @@ genrule {
     cmd: "FW_SRC=$$(dirname $(location src/xtensa/link.ld)) " +
         "FW_BUILD=$(genDir)/build " +
         "FW_OUT=$(out) " +
-        "VCNTOOL=$(location open_vcn_vcntool) " +
         "XTENSA_BIN=$$(dirname $(location :xtensa-linux-gnu-gcc)) " +
         "$(location open_vcn_build_fw) > /dev/null",
 }
