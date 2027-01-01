@@ -109,7 +109,6 @@ This decodes two test videos and checks every picture against the checksums in t
 | Folder | Content |
 | --- | --- |
 | [`src/xtensa`](src/xtensa) | The firmware. Start with [`main.c`](src/xtensa/main.c). |
-| [`src`](src) | Tool that reads and writes firmware files |
 | [`emu`](emu) | Emulator and test programs |
 | [`kmod`](kmod) | Kernel modules for tests on the console |
 | [`scripts`](scripts) | Build, test streams, console tests |
